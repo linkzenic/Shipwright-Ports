@@ -127,6 +127,8 @@ jobs:
                   assert info['CFBundleDisplayName'] == 'Ship of Harkinian'
                   assert info['CFBundleShortVersionString'] == '9.3.2' and info['CFBundleVersion'] == '22'
           PY
+      - name: Apply unified public asset names
+        run: python3 scripts/name-release-assets.py release-assets "$RELEASE_TAG"
       - name: Create complete draft and publish
         run: |
           set -euo pipefail
