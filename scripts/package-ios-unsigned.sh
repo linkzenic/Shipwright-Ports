@@ -91,6 +91,7 @@ if strings "$PUBLIC_APP/Ship of Harkinian" | LC_ALL=C grep -F "/Users/" >/dev/nu
 fi
 
 mkdir -p "$(dirname "$OUTPUT_PATH")"
+python3 "$ROOT/scripts/verify-apple-release-privacy.py" "$PUBLIC_APP"
 (
     cd "$STAGING_DIR"
     /usr/bin/zip -qry "$OUTPUT_PATH" Payload
