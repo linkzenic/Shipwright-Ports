@@ -14,6 +14,21 @@ if [ ! -d "$APP_PATH" ]; then
     exit 1
 fi
 
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP_PATH/Info.plist")" != "Ship of Harkinian" ]; then
+    echo "Refusing to package a locally customized app name for public release." >&2
+    exit 1
+fi
+for private_item in BundledMods InitialData MacSettingsProfile.json Save shipofharkinian.json; do
+    if [ -e "$APP_PATH/$private_item" ]; then
+        echo "Refusing to package local game data, settings, or graphics packs." >&2
+        exit 1
+    fi
+done
+if find "$APP_PATH" -type f \( -iname '*.otr' -o -iname '*.z64' -o -iname '*.n64' -o -iname '*.v64' -o \( -iname '*.o2r' ! -name 'soh.o2r' \) \) -print -quit | grep -q .; then
+    echo "Refusing to package game archives in a public IPA." >&2
+    exit 1
+fi
+
 STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/soh-ios-unsigned.XXXXXX")"
 trap 'rm -rf "$STAGING_DIR"' EXIT
 

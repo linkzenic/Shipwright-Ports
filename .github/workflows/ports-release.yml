@@ -1,8 +1,8 @@
-name: Android and iOS Touch Controls Hotfix
+name: Android, iOS and tvOS Release Builds
 
 on:
   push:
-    branches: [touch-controls-hotfix]
+    branches: [ports-9.3.2-integration]
   workflow_dispatch:
 
 permissions:
@@ -49,6 +49,9 @@ jobs:
           - platform: iOS
             mode: --device
             app: build-ios-device/soh/Release-iphoneos/Ship of Harkinian.app
+          - platform: tvOS
+            mode: --tvos-device
+            app: build-tvos-device/soh/Release-appletvos/Ship of Harkinian.app
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,19 +64,82 @@ jobs:
         run: brew install cmake ninja pkg-config
       - name: Build release app
         env:
-          SOH_IOS_VERSION: 9.3.1
-          SOH_IOS_BUILD_NUMBER: '21'
+          SOH_IOS_VERSION: 9.3.2
+          SOH_IOS_BUILD_NUMBER: '22'
           SOH_IOS_DISPLAY_NAME: Ship of Harkinian
           SOH_ENABLE_ICLOUD: 'OFF'
           DEPLOYMENT_TARGET: '15.0'
           CMAKE_BUILD_PARALLEL_LEVEL: '4'
         run: scripts/build-ios.sh '${{ matrix.mode }}'
       - name: Package unsigned IPA
-        run: scripts/package-ios-unsigned.sh '${{ matrix.app }}' 'dist/Ship-of-Harkinian-9.3.1-${{ matrix.platform }}-unsigned.ipa'
+        run: scripts/package-ios-unsigned.sh '${{ matrix.app }}' 'dist/Ship-of-Harkinian-9.3.2-${{ matrix.platform }}-unsigned.ipa'
+      - name: Verify release metadata
+        env:
+          APP: ${{ matrix.app }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")" = 9.3.2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" = 22
+          EXPECTED=com.shipofharkinian.ios
+          if [ "$PLATFORM" = tvOS ]; then EXPECTED=com.shipofharkinian.tvos; fi
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = "$EXPECTED"
       - uses: actions/upload-artifact@v4
         with:
-          name: SOH-9.3.1-${{ matrix.platform }}
+          name: SOH-9.3.2-${{ matrix.platform }}
           path: |
             dist/*.ipa
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    needs: [android, apple]
+    if: github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' && github.ref == 'refs/heads/ports-9.3.2-integration'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: linkzenic/Shipwright-Ports
+      RELEASE_TAG: v9.3.2-ports.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SOH-9.3.2-*
+          path: release-assets
+          merge-multiple: true
+      - name: Validate the three release assets
+        run: |
+          python3 - <<'PY'
+          import pathlib, plistlib, zipfile
+          files = list(pathlib.Path('release-assets').iterdir())
+          assert len(files) == 3 and all(p.is_file() and p.stat().st_size > 0 for p in files)
+          assert len([p for p in files if p.suffix == '.apk']) == 1
+          for platform, bundle in [('iOS', 'com.shipofharkinian.ios'), ('tvOS', 'com.shipofharkinian.tvos')]:
+              path = pathlib.Path(f'release-assets/Ship-of-Harkinian-9.3.2-{platform}-unsigned.ipa')
+              with zipfile.ZipFile(path) as z:
+                  names = z.namelist()
+                  assert not any('embedded.mobileprovision' in n or '_CodeSignature/' in n for n in names)
+                  assert not any('/BundledMods/' in n or '/InitialData/' in n or 'MacSettingsProfile.json' in n for n in names)
+                  info = plistlib.loads(z.read('Payload/Ship of Harkinian.app/Info.plist'))
+                  assert info['CFBundleIdentifier'] == bundle
+                  assert info['CFBundleDisplayName'] == 'Ship of Harkinian'
+                  assert info['CFBundleShortVersionString'] == '9.3.2' and info['CFBundleVersion'] == '22'
+          PY
+      - name: Create complete draft and publish
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
+          test "$GITHUB_ACTOR" = linkzenic
+          test "$RELEASE_TAG" = v9.3.2-ports.1
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite it.'
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" release-assets/*.apk release-assets/*.ipa --target "$GITHUB_SHA" --title 'Ship of Harkinian — 9.3.2' --notes-file docs/releases/9.3.2-ports.1.md --draft
+          gh release view "$RELEASE_TAG" --json isDraft,targetCommitish,assets | jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and (.assets | length == 3 and all(.[]; .state == "uploaded" and .size > 0))'
+          test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
+          test "$GITHUB_ACTOR" = linkzenic
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,assets | jq -e '(.isDraft | not) and (.isPrerelease | not) and (.assets | length == 3)'

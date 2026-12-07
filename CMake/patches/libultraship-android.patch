@@ -13,16 +13,21 @@ index f47af27f..4d08b442 100644
      /**
       * @brief Returns the platform-specific directory where the application stores its data.
 diff --git a/include/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.h b/include/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.h
-index 6404c137..dddda299 100644
+index 6404c137..33a00b9b 100644
 --- a/include/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.h
 +++ b/include/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.h
-@@ -44,6 +44,10 @@ class SDLGyroMapping final : public ControllerGyroMapping {
+@@ -42,8 +42,15 @@ class SDLGyroMapping final : public ControllerGyroMapping {
+ 
+     /** @brief Returns the human-readable name of the SDL gamepad device. */
      std::string GetPhysicalDeviceName() override;
++#ifdef __ANDROID__
++    bool ReadAndroidGyro(float& pitch, float& yaw);
++#endif
  
    private:
 +#ifdef __ANDROID__
 +    SDL_Sensor* gyroSensor = nullptr;
-+    void GetAndroidGyroData(float gyroData[3]);
++    bool GetAndroidGyroData(float gyroData[3]);
 +#endif
      float mNeutralPitch;
      float mNeutralYaw;
@@ -302,10 +307,43 @@ index c57e9d1a..909a54f8 100644
          for (int32_t button = SDL_CONTROLLER_BUTTON_A; button < SDL_CONTROLLER_BUTTON_MAX; button++) {
              if (SDL_GameControllerGetButton(gamepad, static_cast<SDL_GameControllerButton>(button))) {
 diff --git a/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp b/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp
-index 751e68b4..0f40ccf9 100644
+index 751e68b4..480a73ea 100644
 --- a/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp
 +++ b/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp
-@@ -21,13 +21,19 @@ void SDLGyroMapping::Recalibrate() {
+@@ -1,11 +1,16 @@
+ #include "ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.h"
+ #include "ship/controller/controldevice/controller/mapping/ControllerGyroMapping.h"
+ #include <spdlog/spdlog.h>
++#include <algorithm>
+ #include "ship/Context.h"
+ 
+ #include "ship/config/ConsoleVariable.h"
+ #include "ship/utils/StringHelper.h"
+ #include "ship/controller/controldeck/ControlDeck.h"
++#ifdef __ANDROID__
++#include <jni.h>
++#include <SDL_system.h>
++#endif
+ 
+ namespace Ship {
+ SDLGyroMapping::SDLGyroMapping(uint8_t portIndex, float sensitivity, float neutralPitch, float neutralYaw,
+@@ -16,18 +21,35 @@ SDLGyroMapping::SDLGyroMapping(uint8_t portIndex, float sensitivity, float neutr
+ }
+ 
+ void SDLGyroMapping::Recalibrate() {
++#ifdef __ANDROID__
++    float data[3] = {};
++    if (!GetAndroidGyroData(data)) return;
++    auto vars = Context::GetRawInstance()->GetConsoleVariables();
++    const std::string key = std::string(CVAR_PREFIX_CONTROLLERS ".GyroMappings.") + GetGyroMappingId();
++    const std::string source = vars->GetInteger((key + ".AndroidSource").c_str(), 0) == 1 ? ".Controller" : ".Device";
++    vars->SetFloat((key + source + "NeutralPitch").c_str(), data[0]);
++    vars->SetFloat((key + source + "NeutralYaw").c_str(), data[1]);
++    vars->SetFloat((key + source + "NeutralRoll").c_str(), data[2]);
++    return;
++#endif
+     for (const auto& [instanceId, gamepad] : Context::GetRawInstance()
+                                                  ->GetControlDeck()
                                                   ->GetConnectedPhysicalDeviceManager()
                                                   ->GetConnectedSDLGamepadsForPort(mPortIndex)) {
          if (!SDL_GameControllerHasSensor(gamepad, SDL_SENSOR_GYRO)) {
@@ -326,7 +364,17 @@ index 751e68b4..0f40ccf9 100644
  
          mNeutralPitch = gyroData[0];
          mNeutralYaw = gyroData[1];
-@@ -53,13 +59,19 @@ void SDLGyroMapping::UpdatePad(float& x, float& y) {
+@@ -48,18 +70,29 @@ void SDLGyroMapping::UpdatePad(float& x, float& y) {
+         return;
+     }
+ 
++#ifdef __ANDROID__
++    ReadAndroidGyro(x, y);
++    return;
++#endif
++
+     for (const auto& [instanceId, gamepad] : Context::GetRawInstance()
+                                                  ->GetControlDeck()
                                                   ->GetConnectedPhysicalDeviceManager()
                                                   ->GetConnectedSDLGamepadsForPort(mPortIndex)) {
          if (!SDL_GameControllerHasSensor(gamepad, SDL_SENSOR_GYRO)) {
@@ -347,21 +395,81 @@ index 751e68b4..0f40ccf9 100644
  
          x = (gyroData[0] - mNeutralPitch) * mSensitivity;
          y = (gyroData[1] - mNeutralYaw) * mSensitivity;
-@@ -112,4 +124,59 @@ void SDLGyroMapping::EraseFromConfig() {
- std::string SDLGyroMapping::GetPhysicalDeviceName() {
-     return "SDL Gamepad";
+@@ -110,6 +143,120 @@ void SDLGyroMapping::EraseFromConfig() {
  }
+ 
+ std::string SDLGyroMapping::GetPhysicalDeviceName() {
 +#ifdef __ANDROID__
-+void SDLGyroMapping::GetAndroidGyroData(float gyroData[3]) {
++    const std::string key = std::string(CVAR_PREFIX_CONTROLLERS ".GyroMappings.") + GetGyroMappingId();
++    return Context::GetRawInstance()->GetConsoleVariables()->GetInteger((key + ".AndroidSource").c_str(), 0) == 1
++               ? "Controller gyro" : "Device gyro";
++#else
+     return "SDL Gamepad";
++#endif
++}
++#ifdef __ANDROID__
++bool SDLGyroMapping::ReadAndroidGyro(float& pitch, float& yaw) {
++    float data[3] = {};
++    pitch = yaw = 0.0f;
++    if (!GetAndroidGyroData(data)) return false;
++    auto vars = Context::GetRawInstance()->GetConsoleVariables();
++    const std::string key = std::string(CVAR_PREFIX_CONTROLLERS ".GyroMappings.") + GetGyroMappingId();
++    bool controller = vars->GetInteger((key + ".AndroidSource").c_str(), 0) == 1;
++    const std::string source = controller ? ".Controller" : ".Device";
++    const float vertical = std::clamp(vars->GetInteger((key + source + "VerticalSensitivity").c_str(), controller ? 100 : GetSensitivityPercent()), 0, 300) / 100.0f;
++    const float horizontal = std::clamp(vars->GetInteger((key + source + "HorizontalSensitivity").c_str(), controller ? 150 : GetSensitivityPercent()), 0, 300) / 100.0f;
++    pitch = (data[0] - vars->GetFloat((key + source + "NeutralPitch").c_str(), controller ? 0.0f : mNeutralPitch)) * vertical;
++    yaw = (data[1] - vars->GetFloat((key + source + "NeutralYaw").c_str(), controller ? 0.0f : mNeutralYaw)) * horizontal;
++    return true;
++}
++
++bool SDLGyroMapping::GetAndroidGyroData(float gyroData[3]) {
++    const std::string key = std::string(CVAR_PREFIX_CONTROLLERS ".GyroMappings.") + GetGyroMappingId();
++    bool controller = Context::GetRawInstance()->GetConsoleVariables()->GetInteger((key + ".AndroidSource").c_str(), 0) == 1;
++    if (controller) {
 +    for (const auto& [instanceId, gamepad] :
 +         Context::GetRawInstance()->GetControlDeck()->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(
 +             mPortIndex)) {
 +        if (!SDL_GameControllerHasSensor(gamepad, SDL_SENSOR_GYRO)) {
 +            continue;
 +        }
-+        SDL_GameControllerSetSensorEnabled(gamepad, SDL_SENSOR_GYRO, SDL_TRUE);
-+        SDL_GameControllerGetSensorData(gamepad, SDL_SENSOR_GYRO, gyroData, 3);
-+        return;
++        if (SDL_GameControllerSetSensorEnabled(gamepad, SDL_SENSOR_GYRO, SDL_TRUE) == 0 &&
++            SDL_GameControllerGetSensorData(gamepad, SDL_SENSOR_GYRO, gyroData, 3) == 0) return true;
++    }
++
++    // Android may expose a controller's IMU as a separate sensor-only InputDevice.
++    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
++    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
++    if (env && activity) {
++        jclass cls = env->GetObjectClass(activity);
++        jmethodID method = env->GetMethodID(cls, "getControllerGyro", "(Ljava/lang/String;)[F");
++        if (env->ExceptionCheck()) env->ExceptionClear();
++        bool found = false;
++        if (method) {
++            for (const auto& [id, pad] : Context::GetRawInstance()->GetControlDeck()
++                     ->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(mPortIndex)) {
++                const char* name = SDL_JoystickName(SDL_GameControllerGetJoystick(pad));
++                if (!name) continue;
++                jstring javaName = env->NewStringUTF(name);
++                auto values = static_cast<jfloatArray>(env->CallObjectMethod(activity, method, javaName));
++                env->DeleteLocalRef(javaName);
++                if (env->ExceptionCheck()) {
++                    env->ExceptionClear();
++                } else if (values && env->GetArrayLength(values) == 3) {
++                    env->GetFloatArrayRegion(values, 0, 3, gyroData);
++                    found = true;
++                }
++                if (values) env->DeleteLocalRef(values);
++                if (found) break;
++            }
++        }
++        env->DeleteLocalRef(cls);
++        env->DeleteLocalRef(activity);
++        if (found) return true;
++    }
++
++    // Controller mode never silently substitutes the handheld's gyro.
++    return false;
 +    }
 +
 +    if (gyroSensor == nullptr) {
@@ -377,11 +485,11 @@ index 751e68b4..0f40ccf9 100644
 +        gyroData[0] = 0;
 +        gyroData[1] = 0;
 +        gyroData[2] = 0;
-+        return;
++        return false;
 +    }
 +
 +    SDL_SensorUpdate();
-+    SDL_SensorGetData(gyroSensor, gyroData, 3);
++    if (SDL_SensorGetData(gyroSensor, gyroData, 3) != 0) return false;
 +
 +    float gyroX = gyroData[0];
 +    float gyroY = gyroData[1];
@@ -403,7 +511,8 @@ index 751e68b4..0f40ccf9 100644
 +        case SDL_ORIENTATION_UNKNOWN:
 +            break;
 +    }
-+}
++    return true;
+ }
 +#endif
 +
  } // namespace Ship
@@ -507,20 +616,50 @@ index 13d97506..bd4b55a4 100644
      }
  
 diff --git a/src/ship/window/gui/Gui.cpp b/src/ship/window/gui/Gui.cpp
-index 1f9279bd..9f4ef172 100644
+index 1f9279bd..6208ea93 100644
 --- a/src/ship/window/gui/Gui.cpp
 +++ b/src/ship/window/gui/Gui.cpp
-@@ -15,6 +15,9 @@
+@@ -15,6 +15,11 @@
  #include "ship/window/gui/Fonts.h"
  #include "ship/window/gui/resource/GuiTextureFactory.h"
  #include "ship/window/gui/resource/GuiTexture.h"
 +#ifdef __ANDROID__
 +#include "ship/port/mobile/MobileImpl.h"
++#include <jni.h>
++#include <SDL_system.h>
 +#endif
  
  namespace Ship {
  #define TOGGLE_BTN ImGuiKey_F1
-@@ -226,17 +229,24 @@ void Gui::DrawMenu() {
+@@ -187,6 +192,27 @@ void Gui::UpdateGamepadNavigation() {
+ void Gui::DrawMenu() {
+     // Per frame: popups (boot prompts, the file browser) have no open/close event to hook.
+     UpdateGamepadNavigation();
++#ifdef __ANDROID__
++    // Classic Android Views must yield to native menus and boot/file-picker dialogs.
++    const bool touchBlocked = GetMenuOrMenubarVisible() ||
++        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
++    static int lastTouchBlocked = -1;
++    if (lastTouchBlocked != static_cast<int>(touchBlocked)) {
++        auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
++        if (env) {
++            auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
++            if (activity) {
++                jclass cls = env->GetObjectClass(activity);
++                jmethodID method = env->GetMethodID(cls, "setTouchControlsMenuVisibleFromNative", "(Z)V");
++                if (method) env->CallVoidMethod(activity, method, touchBlocked ? JNI_TRUE : JNI_FALSE);
++                if (env->ExceptionCheck()) env->ExceptionClear();
++                else if (method) lastTouchBlocked = touchBlocked;
++                env->DeleteLocalRef(cls);
++                env->DeleteLocalRef(activity);
++            }
++        }
++    }
++#endif
+ 
+     const std::shared_ptr<Window> wnd = Context::GetRawInstance()->GetWindow();
+     const std::shared_ptr<Config> conf = Context::GetRawInstance()->GetConfig();
+@@ -226,17 +252,24 @@ void Gui::DrawMenu() {
  
      ImGui::DockSpace(dockId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None | ImGuiDockNodeFlags_NoDockingInCentralNode);
  
@@ -549,7 +688,7 @@ index 1f9279bd..9f4ef172 100644
              GetMenuOrMenubarVisible()) {
              mImGuiIo->ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
          } else {
-@@ -288,6 +298,11 @@ void Gui::StartFrame() {
+@@ -288,6 +321,11 @@ void Gui::StartFrame() {
      HandleMouseCapture();
      ImGuiBackendNewFrame();
      ImGuiWMNewFrame();

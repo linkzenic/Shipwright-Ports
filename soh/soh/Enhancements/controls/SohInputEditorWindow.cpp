@@ -9,6 +9,10 @@
 #include "soh/SohGui/SohGui.hpp"
 #include "soh/cvar_prefixes.h"
 #include "soh/SohGui/UIWidgets.hpp"
+#ifdef __ANDROID__
+#include <ship/config/ConsoleVariable.h>
+#include <ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.h>
+#endif
 
 extern "C" {
 #include "z64.h"
@@ -1188,6 +1192,17 @@ void SohInputEditorWindow::DrawAddGyroMappingButton(uint8_t port) {
 }
 
 void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
+#ifdef __ANDROID__
+    const std::string sourceKey = StringHelper::Sprintf(CVAR_PREFIX_CONTROLLERS ".GyroMappings.P%d.AndroidSource", port);
+    int source = CVarGetInteger(sourceKey.c_str(), 0) == 1 ? 1 : 0;
+    ImGui::SetNextItemWidth(SCALE_IMGUI_SIZE(180));
+    if (ImGui::Combo("Gyro Source", &source, "Device\0Controller\0")) {
+        CVarSetInteger(sourceKey.c_str(), source);
+        Ship::Context::GetRawInstance()->GetConsoleVariables()->Save();
+    }
+    ImGui::TextWrapped(source == 0 ? "Use the phone or handheld's built-in gyro."
+                                  : "Use a motion-capable controller assigned to this player. No device fallback.");
+#endif
     auto mapping =
         Ship::Context::GetRawInstance()->GetControlDeck()->GetControllerByPort(port)->GetGyro()->GetGyroMapping();
     if (mapping != nullptr) {
@@ -1198,7 +1213,13 @@ void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
         DrawRemoveGyroMappingButton(port, id);
 
         static float sPitch, sYaw = 0.0f;
+#ifdef __ANDROID__
+        auto androidMapping = std::dynamic_pointer_cast<Ship::SDLGyroMapping>(mapping);
+        bool receiving = androidMapping && androidMapping->ReadAndroidGyro(sPitch, sYaw);
+        ImGui::TextUnformatted(receiving ? "Motion sensor connected" : "No motion data from selected source");
+#else
         mapping->UpdatePad(sPitch, sYaw);
+#endif
 
         ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPos().x, ImGui::GetCursorPos().y - SCALE_IMGUI_SIZE(8)));
         // to find a reasonable scaling factor gyro values
@@ -1216,6 +1237,28 @@ void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
         ImGui::BeginGroup();
         ImGui::Text("Sensitivity:");
 
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+        {
+#ifdef __ANDROID__
+            const std::string gainKey = StringHelper::Sprintf(CVAR_PREFIX_CONTROLLERS ".GyroMappings.P%d.%s", port, source == 1 ? "Controller" : "Device");
+            int horizontal = CVarGetInteger((gainKey + "HorizontalSensitivity").c_str(), source == 1 ? 150 : mapping->GetSensitivityPercent());
+            int vertical = CVarGetInteger((gainKey + "VerticalSensitivity").c_str(), source == 1 ? 100 : mapping->GetSensitivityPercent());
+#else
+            const std::string gainKey = StringHelper::Sprintf(CVAR_PREFIX_CONTROLLERS ".GyroMappings.P%d.Controller", port);
+            int horizontal = CVarGetInteger((gainKey + "HorizontalSensitivity").c_str(), 150);
+            int vertical = CVarGetInteger((gainKey + "VerticalSensitivity").c_str(), 100);
+#endif
+            ImGui::SetNextItemWidth(SCALE_IMGUI_SIZE(160));
+            bool changed = ImGui::SliderInt("Horizontal", &horizontal, 0, 300, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetNextItemWidth(SCALE_IMGUI_SIZE(160));
+            changed |= ImGui::SliderInt("Vertical", &vertical, 0, 300, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+            if (changed) {
+                CVarSetInteger((gainKey + "HorizontalSensitivity").c_str(), horizontal);
+                CVarSetInteger((gainKey + "VerticalSensitivity").c_str(), vertical);
+                Ship::Context::GetRawInstance()->GetConsoleVariables()->Save();
+            }
+        }
+#else
         int32_t sensitivity = mapping->GetSensitivityPercent();
         if (sensitivity == 0) {
             ImGui::BeginDisabled();
@@ -1257,6 +1300,7 @@ void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
             }
         }
 
+#endif
         ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPos().x, ImGui::GetCursorPos().y + SCALE_IMGUI_SIZE(8)));
         if (ImGui::Button("Recalibrate")) {
             mapping->Recalibrate();
@@ -1265,9 +1309,19 @@ void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
         ImGui::EndGroup();
         ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPos().x, ImGui::GetCursorPos().y - SCALE_IMGUI_SIZE(8)));
     } else {
+#ifdef __ANDROID__
+        if (ImGui::Button("Enable gyro")) {
+            auto gyro = Ship::Context::GetRawInstance()->GetControlDeck()->GetControllerByPort(port)->GetGyro();
+            auto newMapping = std::make_shared<Ship::SDLGyroMapping>(port, 1.0f, 0.0f, 0.0f, 0.0f);
+            gyro->SetGyroMapping(newMapping);
+            newMapping->SaveToConfig();
+            gyro->SaveGyroMappingIdToConfig();
+        }
+#else
         ImGui::AlignTextToFramePadding();
         ImGui::BulletText("Add gyro device");
         DrawAddGyroMappingButton(port);
+#endif
     }
 }
 

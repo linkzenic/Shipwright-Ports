@@ -584,6 +584,7 @@ void Menu::Draw() {
 
 static bool freshOpen = true;
 void Menu::DrawElement() {
+    if (menuOrder.empty()) return;
     if (OTRGlobals::Instance->fontStandardLargest == nullptr) {
         return;
     }
@@ -672,6 +673,14 @@ void Menu::DrawElement() {
     ImGui::PushFont(OTRGlobals::Instance->fontStandardLargest);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 8.0f));
     std::string headerIndex = CVarGetString(headerCvar, "Settings");
+    // Imported configurations can reference headers supplied by another build's mods.
+    // Select an available header instead of letting unordered_map::at terminate the game.
+    if (!menuEntries.contains(headerIndex)) {
+        headerIndex = menuEntries.contains("Settings") ? "Settings" : menuOrder.front();
+        CVarSetString(headerCvar, headerIndex.c_str());
+        CVarSave();
+    }
+
 #ifdef __TVOS__
     enum class TvosMenuNavigationRegion {
         Content,

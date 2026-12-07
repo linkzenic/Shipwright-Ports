@@ -43,6 +43,7 @@ struct Actor {
 };
 struct Player {
     Actor actor;
+    Actor* heldActor = nullptr;
     PlayerActionFunc actionFunc = nullptr;
     s32 (*upperActionFunc)(Player*, PlayState*) = nullptr;
     uint32_t stateFlags1 = 0, stateFlags2 = 0, stateFlags3 = 0;
@@ -108,6 +109,7 @@ void Player_Action_8084E604(Player*, PlayState*) {}
 void Player_Action_80845668(Player*, PlayState*) {}
 void SpecialAction(Player*, PlayState*) {}
 s32 Player_UpperAction_ChangeHeldItem(Player*, PlayState*) { return 0; }
+s32 Player_UpperAction_CarryActor(Player*, PlayState*) { return 1; }
 int Player_IsZTargeting(Player*) { return targeting; }
 s32 Player_InBlockingCsMode(PlayState*, Player*) { return blockingCs; }
 static void Player_SetupAction(PlayState*, Player* p, PlayerActionFunc action, int) {
@@ -303,6 +305,25 @@ int main() {
     Reset(); p.actor.bgCheckFlags = 0; assert(!TryJump());
     Reset(); gSaveContext.health = 0; assert(!TryJump());
     Reset(); upperBusy = true; assert(!TryJump());
+    const float carrySpeeds[] = {0.0f, 5.0f};
+    for (float speed : carrySpeeds) {
+        Reset(); Actor carried; carried.parent = &p.actor;
+        p.heldActor = &carried; p.stateFlags1 = PLAYER_STATE1_CARRYING_ACTOR;
+        p.upperActionFunc = Player_UpperAction_CarryActor; upperBusy = true;
+        p.linearVelocity = speed;
+        p.actionFunc = speed ? Player_Action_80842180 : Player_Action_Idle;
+        assert(TryJump());
+        assert(p.heldActor == &carried && carried.parent == &p.actor);
+        assert(p.stateFlags1 & PLAYER_STATE1_CARRYING_ACTOR);
+        assert(p.actor.velocity.y >= 6.0f && !TryJump());
+    }
+    Reset(); Actor carried; carried.parent = &p.actor;
+    p.heldActor = &carried; p.stateFlags1 = PLAYER_STATE1_CARRYING_ACTOR;
+    upperBusy = true;
+    assert(!TryJump()); // Pickup/throw upper actions cannot jump.
+    p.upperActionFunc = Player_UpperAction_CarryActor;
+    carried.parent = nullptr;
+    assert(!TryJump()); // Released actor is not a valid carry.
     Reset(); handlerTaken = true; assert(TryJump()); assert(p.actionFunc == Player_Action_Idle);
     const uint32_t excluded[] = { PLAYER_STATE1_IN_WATER, PLAYER_STATE1_HANGING_OFF_LEDGE,
         PLAYER_STATE1_CLIMBING_LEDGE, PLAYER_STATE1_CLIMBING_LADDER, PLAYER_STATE1_CARRYING_ACTOR,

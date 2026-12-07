@@ -58,6 +58,12 @@ import android.os.VibrationEffect;
 
 //This class is the main SDLActivity and just sets up a bunch of default files
 public class MainActivity extends SDLActivity{
+    private ControllerMotion controllerMotion;
+
+    // Called by the native gyro mapping for the controller assigned to its port.
+    public float[] getControllerGyro(String name) {
+        return controllerMotion == null ? null : controllerMotion.read(name);
+    }
 
     SharedPreferences preferences;
     private static final CountDownLatch setupLatch = new CountDownLatch(1);
@@ -78,7 +84,7 @@ public class MainActivity extends SDLActivity{
     private static final int TOUCH_FACE_BUTTON_LAYOUT_GAMECUBE = 2;
     private static final String SUPPORT_FILES_VERSION_MARKER = ".android_support_files_version";
     // Bump only for support archive/layout changes. Extractor YAML is content-versioned separately.
-    private static final String SUPPORT_FILES_VERSION = "soh-9.3.1-torch-support-2";
+    private static final String SUPPORT_FILES_VERSION = "soh-9.3.2-torch-support-1";
     private AlertDialog dataRootMigrationDialog;
     private AlertDialog setupProgressDialog;
 
@@ -892,6 +898,7 @@ public class MainActivity extends SDLActivity{
 
     @Override
     protected void onPause() {
+        if (controllerMotion != null) controllerMotion.pause();
         if (integratedTouchView != null) integratedTouchView.suspend();
         super.onPause();
         setItemButtonHeld(false);
@@ -901,6 +908,8 @@ public class MainActivity extends SDLActivity{
     @Override
     protected void onResume() {
         super.onResume();
+        if (controllerMotion == null) controllerMotion = new ControllerMotion(this);
+        controllerMotion.resume();
         if (integratedTouchView != null) integratedTouchView.resume();
     }
 
@@ -937,8 +946,6 @@ public class MainActivity extends SDLActivity{
     private int rightStickPointerId = MotionEvent.INVALID_POINTER_ID;
     private float leftStickStartX;
     private float leftStickStartY;
-    private float leftStickFixedX = Float.NaN;
-    private float leftStickFixedY = Float.NaN;
     private float rightStickStartX;
     private float rightStickStartY;
     private boolean touchControlsMenuVisible = false;
@@ -1107,6 +1114,13 @@ public class MainActivity extends SDLActivity{
 
     public void setTouchControlsMenuVisibleFromNative(boolean visible) {
         runOnUiThread(() -> {
+            if (touchControlsMenuVisible == visible) return;
+            if (visible && overlayView != null) {
+                MotionEvent cancel = MotionEvent.obtain(0, android.os.SystemClock.uptimeMillis(),
+                        MotionEvent.ACTION_CANCEL, 0, 0, 0);
+                overlayView.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            }
             touchControlsMenuVisible = visible;
             applyTouchControlsVisibility();
         });
@@ -1117,11 +1131,12 @@ public class MainActivity extends SDLActivity{
             return;
         }
         boolean floating = preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true);
-        if (!floating && !Float.isNaN(leftStickFixedX)) {
-            leftJoystick.setX(leftStickFixedX);
-            leftJoystick.setY(leftStickFixedY);
-            leftJoystickKnob.setX(leftJoystick.getWidth() / 2.0f - leftJoystickKnob.getWidth() / 2.0f);
-            leftJoystickKnob.setY(leftJoystick.getHeight() / 2.0f - leftJoystickKnob.getHeight() / 2.0f);
+        if (!floating) {
+            // ConstraintLayout owns the fixed bottom-left anchor, even after resizing.
+            leftJoystick.setTranslationX(0);
+            leftJoystick.setTranslationY(0);
+            leftJoystickKnob.setTranslationX(0);
+            leftJoystickKnob.setTranslationY(0);
         }
         leftJoystick.setVisibility(floating ? View.INVISIBLE : View.VISIBLE);
     }
@@ -1216,7 +1231,7 @@ public class MainActivity extends SDLActivity{
                 return;
             }
         }
-        overlayView.setVisibility(touchControlsDisabled ? View.GONE : View.VISIBLE);
+        overlayView.setVisibility(touchControlsDisabled || touchControlsMenuVisible ? View.GONE : View.VISIBLE);
 
         if (buttonGroup != null) {
             boolean controlsHidden = preferences.getBoolean(PREF_TOUCH_CONTROLS_HIDDEN, false);
@@ -1321,9 +1336,9 @@ public class MainActivity extends SDLActivity{
 
     private void setupFloatingJoystick(FrameLayout touchArea) {
         final float maxRadius = dpToPixels(51);
-        leftJoystick.post(() -> {
-            leftStickFixedX = leftJoystick.getX();
-            leftStickFixedY = leftJoystick.getY();
+        leftJoystick.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (l == oldL && t == oldT && r == oldR && b == oldB) return;
+            resetLeftStick();
             applyTouchLeftStickMode();
         });
         touchArea.setOnTouchListener((view, event) -> {
@@ -1332,6 +1347,7 @@ public class MainActivity extends SDLActivity{
             }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    leftStickPointerId = event.getPointerId(event.getActionIndex());
                     boolean floating = preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true);
                     if (floating) {
                         leftStickStartX = event.getX();
@@ -1347,8 +1363,10 @@ public class MainActivity extends SDLActivity{
                     leftJoystick.setVisibility(View.VISIBLE);
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    float deltaX = event.getX() - leftStickStartX;
-                    float deltaY = event.getY() - leftStickStartY;
+                    int index = event.findPointerIndex(leftStickPointerId);
+                    if (index < 0) { resetLeftStick(); return true; }
+                    float deltaX = event.getX(index) - leftStickStartX;
+                    float deltaY = event.getY(index) - leftStickStartY;
                     float distance = (float) Math.sqrt(deltaX * deltaX + deltaY * deltaY);
                     if (distance > maxRadius && distance > 0.0f) {
                         float scale = maxRadius / distance;
@@ -1362,13 +1380,11 @@ public class MainActivity extends SDLActivity{
                     setAxis(ControllerButtons.AXIS_LX, (short) (deltaX / maxRadius * Short.MAX_VALUE));
                     setAxis(ControllerButtons.AXIS_LY, (short) (deltaY / maxRadius * Short.MAX_VALUE));
                     return true;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (event.getPointerId(event.getActionIndex()) != leftStickPointerId) return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    setAxis(ControllerButtons.AXIS_LX, (short) 0);
-                    setAxis(ControllerButtons.AXIS_LY, (short) 0);
-                    if (preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true)) {
-                        leftJoystick.setVisibility(View.INVISIBLE);
-                    }
+                    resetLeftStick();
                     return true;
                 default:
                     return true;
@@ -1380,7 +1396,16 @@ public class MainActivity extends SDLActivity{
         leftStickPointerId = MotionEvent.INVALID_POINTER_ID;
         setAxis(ControllerButtons.AXIS_LX, (short) 0);
         setAxis(ControllerButtons.AXIS_LY, (short) 0);
-        leftJoystick.setVisibility(View.INVISIBLE);
+        if (leftJoystick != null) {
+            leftJoystickKnob.setTranslationX(0);
+            leftJoystickKnob.setTranslationY(0);
+            boolean floating = preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true);
+            if (!floating) {
+                leftJoystick.setTranslationX(0);
+                leftJoystick.setTranslationY(0);
+            }
+            leftJoystick.setVisibility(floating ? View.INVISIBLE : View.VISIBLE);
+        }
     }
 
     private void resetRightTouch() {

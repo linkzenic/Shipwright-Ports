@@ -881,19 +881,6 @@ index 1f9279bd..9110e920 100644
  #endif
  
      mImGuiIniPath = Context::GetPathRelativeToAppDirectory("imgui.ini");
-@@ -175,8 +185,12 @@ void Gui::RefreshImGuiGamepads() {
- 
- void Gui::UpdateGamepadNavigation() {
-     const bool navWanted = Context::GetRawInstance()->GetConsoleVariables()->GetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0) &&
-+#ifdef __TVOS__
-+                           true; // Controller-first, including startup transfer dialogs.
-+#else
-                            (GetMenuOrMenubarVisible() ||
-                             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
-+#endif
-     if (navWanted) {
-         mImGuiIo->ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-     } else {
 @@ -202,7 +216,11 @@ void Gui::DrawMenu() {
  
      const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -937,4 +924,63 @@ index 1f9279bd..9110e920 100644
 +#endif
      ImGui::NewFrame();
  }
+ 
+diff --git a/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp b/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp
+index 751e68b4..7a78da2a 100644
+--- a/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp
++++ b/src/ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.cpp
+@@ -1,6 +1,7 @@
+ #include "ship/controller/controldevice/controller/mapping/sdl/SDLGyroMapping.h"
+ #include "ship/controller/controldevice/controller/mapping/ControllerGyroMapping.h"
+ #include <spdlog/spdlog.h>
++#include <algorithm>
+ #include "ship/Context.h"
+ 
+ #include "ship/config/ConsoleVariable.h"
+@@ -25,9 +26,9 @@ void SDLGyroMapping::Recalibrate() {
+         }
+ 
+         // just use gyro on the first gyro supported device we find
+-        float gyroData[3];
+-        SDL_GameControllerSetSensorEnabled(gamepad, SDL_SENSOR_GYRO, SDL_TRUE);
+-        SDL_GameControllerGetSensorData(gamepad, SDL_SENSOR_GYRO, gyroData, 3);
++        float gyroData[3] = {};
++        if (SDL_GameControllerSetSensorEnabled(gamepad, SDL_SENSOR_GYRO, SDL_TRUE) != 0 ||
++            SDL_GameControllerGetSensorData(gamepad, SDL_SENSOR_GYRO, gyroData, 3) != 0) continue;
+ 
+         mNeutralPitch = gyroData[0];
+         mNeutralYaw = gyroData[1];
+@@ -57,12 +58,29 @@ void SDLGyroMapping::UpdatePad(float& x, float& y) {
+         }
+ 
+         // just use gyro on the first gyro supported device we find
+-        float gyroData[3];
+-        SDL_GameControllerSetSensorEnabled(gamepad, SDL_SENSOR_GYRO, SDL_TRUE);
+-        SDL_GameControllerGetSensorData(gamepad, SDL_SENSOR_GYRO, gyroData, 3);
+-
++        float gyroData[3] = {};
++        if (SDL_GameControllerSetSensorEnabled(gamepad, SDL_SENSOR_GYRO, SDL_TRUE) != 0 ||
++            SDL_GameControllerGetSensorData(gamepad, SDL_SENSOR_GYRO, gyroData, 3) != 0) continue;
++
++#if defined(__TVOS__)
++        static Uint32 lastGyroLog=0;
++        if (SDL_GetTicks()-lastGyroLog>5000) {
++            lastGyroLog=SDL_GetTicks();
++            SPDLOG_INFO("[TVGyro] SDL controller={} gyro=({}, {}, {})", SDL_GameControllerName(gamepad),gyroData[0],gyroData[1],gyroData[2]);
++        }
++#endif
++#if defined(__IOS__) || defined(__TVOS__)
++        const std::string gainKey = StringHelper::Sprintf(CVAR_PREFIX_CONTROLLERS ".GyroMappings.P%d.Controller", mPortIndex);
++        auto cvars = Context::GetRawInstance()->GetConsoleVariables();
++        const float horizontal = std::clamp(cvars->GetInteger((gainKey + "HorizontalSensitivity").c_str(), 150), 0, 300) / 100.0f;
++        const float vertical = std::clamp(cvars->GetInteger((gainKey + "VerticalSensitivity").c_str(), 100), 0, 300) / 100.0f;
++        // SDL pitch drives vertical aim; yaw drives horizontal aim.
++        x = (gyroData[0] - mNeutralPitch) * vertical;
++        y = (gyroData[1] - mNeutralYaw) * horizontal;
++#else
+         x = (gyroData[0] - mNeutralPitch) * mSensitivity;
+         y = (gyroData[1] - mNeutralYaw) * mSensitivity;
++#endif
+         return;
+     }
  

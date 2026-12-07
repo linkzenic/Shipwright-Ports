@@ -14,6 +14,7 @@ extern PlayState* gPlayState;
 // Existing player actions/initializer; keep their implementation and physics in z_player.c.
 void Player_Action_Idle(Player* player, PlayState* play);
 void Player_Action_80842180(Player* player, PlayState* play); // untargeted walking/running
+s32 Player_UpperAction_CarryActor(Player* player, PlayState* play);
 s32 func_8083A4A8(Player* player, PlayState* play);
 s32 Player_ActionHandler_12(Player* player, PlayState* play);
 int Player_IsZTargeting(Player* player);
@@ -53,7 +54,7 @@ static bool CanManualJump(Player* player, PlayState* play, Input* input) {
     // Check mode flags as well: ordinary actions can remain installed during transitions.
     constexpr uint32_t blockedState1 =
         PLAYER_STATE1_LOADING | PLAYER_STATE1_INPUT_DISABLED | PLAYER_STATE1_DEAD | PLAYER_STATE1_TALKING |
-        PLAYER_STATE1_START_CHANGING_HELD_ITEM | PLAYER_STATE1_GETTING_ITEM | PLAYER_STATE1_CARRYING_ACTOR |
+        PLAYER_STATE1_START_CHANGING_HELD_ITEM | PLAYER_STATE1_GETTING_ITEM |
         PLAYER_STATE1_CHARGING_SPIN_ATTACK | PLAYER_STATE1_READY_TO_FIRE | PLAYER_STATE1_SWINGING_BOTTLE |
         PLAYER_STATE1_HANGING_OFF_LEDGE | PLAYER_STATE1_CLIMBING_LEDGE | PLAYER_STATE1_CLIMBING_LADDER |
         PLAYER_STATE1_FIRST_PERSON | PLAYER_STATE1_SHIELDING | PLAYER_STATE1_ON_HORSE | PLAYER_STATE1_DAMAGED |
@@ -63,7 +64,11 @@ static bool CanManualJump(Player* player, PlayState* play, Input* input) {
         PLAYER_STATE2_UNDERWATER | PLAYER_STATE2_DIVING | PLAYER_STATE2_FROZEN | PLAYER_STATE2_PAUSE_MOST_UPDATING |
         PLAYER_STATE2_CRAWLING | PLAYER_STATE2_HOPPING | PLAYER_STATE2_OCARINA_PLAYING | PLAYER_STATE2_FORCED_VOID_OUT;
 
-    return (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && player->actor.parent == nullptr &&
+    // Only steady carrying may bypass the busy upper body; never pickup/throw transitions.
+    const bool validCarry = !(player->stateFlags1 & PLAYER_STATE1_CARRYING_ACTOR) ||
+                            (player->heldActor != nullptr && player->heldActor->parent == &player->actor &&
+                             player->upperActionFunc == Player_UpperAction_CarryActor);
+    return validCarry && (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && player->actor.parent == nullptr &&
            !(player->stateFlags1 & blockedState1) && !(player->stateFlags2 & blockedState2) &&
            !(player->stateFlags3 & (PLAYER_STATE3_MIDAIR | PLAYER_STATE3_PAUSE_ACTION_FUNC |
                                     PLAYER_STATE3_FLYING_WITH_HOOKSHOT | PLAYER_STATE3_FORCE_PULL_OCARINA)) &&

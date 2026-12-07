@@ -4227,7 +4227,9 @@ s32 Player_TryActionHandlerList(PlayState* play, Player* this, s8* actionHandler
                 return true;
             }
         }
-        if (updateUpperBody && !sUpperBodyIsBusy &&
+        // Steady carrying keeps the upper body busy every frame. The manual-jump
+        // policy validates the carry state and still rejects action transitions.
+        if (updateUpperBody && (!sUpperBodyIsBusy || (this->stateFlags1 & PLAYER_STATE1_CARRYING_ACTOR)) &&
             GameInteractor_Should(VB_PLAYER_TRY_MANUAL_JUMP, false, this, play, sControlInput)) {
             return true;
         }
@@ -14109,17 +14111,15 @@ s32 func_8084DFF4(PlayState* play, Player* this) {
         }
     } else if (equipNow && Message_ShouldAdvanceSilent(play) && Message_GetState(&play->msgCtx) == TEXT_STATE_CHOICE) {
         if (play->msgCtx.choiceIndex == 0) { // Equip now? Yes
-
             if (equipItem >= ITEM_SWORD_KOKIRI && equipItem <= ITEM_SWORD_BGS) {
                 gSaveContext.equips.buttonItems[0] = equipItem;
                 Inventory_ChangeEquipment(EQUIP_TYPE_SWORD, equipItem - ITEM_SWORD_KOKIRI + 1);
+                Flags_UnsetInfTable(INFTABLE_SWORDLESS);
                 func_808328EC(this, NA_SE_IT_SWORD_PUTAWAY);
-
             } else if (equipItem >= ITEM_SHIELD_DEKU && equipItem <= ITEM_SHIELD_MIRROR) {
                 Inventory_ChangeEquipment(EQUIP_TYPE_SHIELD, equipItem - ITEM_SHIELD_DEKU + 1);
                 func_808328EC(&this->actor, NA_SE_IT_SHIELD_REMOVE);
                 Player_SetEquipmentData(play, this);
-
             } else if (equipItem == ITEM_TUNIC_GORON || equipItem == ITEM_TUNIC_ZORA) {
                 Inventory_ChangeEquipment(EQUIP_TYPE_TUNIC, equipItem - ITEM_TUNIC_KOKIRI + 1);
                 func_808328EC(this, NA_SE_PL_CHANGE_ARMS);
