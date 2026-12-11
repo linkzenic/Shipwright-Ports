@@ -16,7 +16,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.FileOutputStream;
 import java.io.FileInputStream;
-import java.util.concurrent.CountDownLatch;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,7 +65,9 @@ public class MainActivity extends SDLActivity{
     }
 
     SharedPreferences preferences;
-    private static final CountDownLatch setupLatch = new CountDownLatch(1);
+    private final SetupGate activitySetupGate = new SetupGate();
+    private static volatile SetupGate setupGate = new SetupGate();
+    private SetupDiagnostics setupDiagnostics;
     private volatile boolean mIsAiming = false;
     private static final int COPY_BUFFER_SIZE = 65536;
     private static final int RUMBLE_MAX_DURATION_MS = 5000;
@@ -90,6 +91,7 @@ public class MainActivity extends SDLActivity{
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setupGate = activitySetupGate;
         super.onCreate(savedInstanceState);
 
         Log.i("SoH", "onCreate start");
@@ -117,12 +119,8 @@ public class MainActivity extends SDLActivity{
         Log.i("SoH", "onCreate complete");
     }
 
-    public static void waitForSetupFromNative() {
-        try {
-            setupLatch.await();  // Block until setup is complete
-        } catch (InterruptedException e) {
-            e.printStackTrace();
-        }
+    public static boolean waitForSetupFromNative() {
+        return setupGate.awaitReady();
     }
 
     public static String getDataRootPathFromNative() {
@@ -138,15 +136,15 @@ public class MainActivity extends SDLActivity{
         }
     }
 
-    private void refreshBundledSupportFiles() {
+    private void refreshBundledSupportFiles() throws IOException {
         File targetRootFolder = getTargetRootFolder();
 
         // These files come from the APK. ROM archives are user-generated and
         // are retained across support updates; native version checks request
         // re-extraction only when their format is actually incompatible.
-        deleteIfExists(new File(targetRootFolder, "soh.otr"));
-        deleteIfExists(new File(targetRootFolder, "soh.o2r"));
-        deleteIfExists(getSupportFilesMarkerFile(targetRootFolder));
+        deleteRequiredFile(new File(targetRootFolder, "soh.otr"));
+        deleteRequiredFile(new File(targetRootFolder, "soh.o2r"));
+        deleteRequiredFile(getSupportFilesMarkerFile(targetRootFolder));
     }
 
     private File getSupportFilesMarkerFile(File targetRootFolder) {
@@ -574,19 +572,27 @@ public class MainActivity extends SDLActivity{
 
     public void checkAndSetupFiles() {
         File targetRootFolder = getTargetRootFolder();
+        setupDiagnostics = new SetupDiagnostics(targetRootFolder, getFilesDir());
+        setupDiagnostics.add("App: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
+        setupDiagnostics.add("Android: " + Build.VERSION.RELEASE + " / API " + Build.VERSION.SDK_INT);
+        setupDiagnostics.add("Device: " + Build.MANUFACTURER + " " + Build.MODEL);
+        setupDiagnostics.add("Storage: " + (targetRootFolder.getAbsolutePath().startsWith(
+                Environment.getExternalStorageDirectory().getAbsolutePath()) ? "internal/shared" : "other volume"));
+        setupDiagnostics.add("Available bytes: " + targetRootFolder.getUsableSpace());
         File assetsFolder = new File(targetRootFolder, "assets");
         File sohOtrFile = new File(targetRootFolder, "soh.o2r");
 
         boolean isMissingAssets = !assetsFolder.exists() || assetsFolder.listFiles() == null || assetsFolder.listFiles().length == 0;
         boolean isMissingSohOtr = !sohOtrFile.isFile() || sohOtrFile.length() == 0;
 
-        if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr || !isSupportFilesMarkerCurrent()
+        if ((BuildConfig.DEBUG && getIntent().getBooleanExtra("soh_setup_failure", false)) ||
+                !targetRootFolder.exists() || isMissingAssets || isMissingSohOtr || !isSupportFilesMarkerCurrent()
                 || !ExtractorAssetState.isCurrent(targetRootFolder, getBundledExtractorVersion())) {
             showSetupProgressDialog("Preparing Data Folder",
                     "Copying required support files. Please keep Ship of Harkinian open; SD cards may take a few minutes.");
             Executors.newSingleThreadExecutor().execute(() -> setupFilesInBackground(targetRootFolder));
         } else {
-            setupLatch.countDown();
+            activitySetupGate.succeed();
         }
     }
 
@@ -603,98 +609,72 @@ public class MainActivity extends SDLActivity{
     }
 
     private void setupFilesInBackground(File targetRootFolder) {
-        boolean setupFailed = false;
-        Log.i("setupFiles", "Copying support files to: " + targetRootFolder.getAbsolutePath());
-
-        if (!ensureTargetRootFolderReady(targetRootFolder)) {
-            dismissSetupProgressDialog();
-            showStorageAccessFailure();
-            return;
-        }
-
-        String extractorVersion = getBundledExtractorVersion();
-        if (extractorVersion == null) {
-            dismissSetupProgressDialog();
-            showSetupFailure("The bundled extractor version is missing. Please install a complete APK build.");
-            return;
-        }
-        // Read legacy state before refreshing its support marker. Code/shader-only
-        // updates must not delete and recopy over 20,000 unchanged YAML files.
-        boolean copyExtractor = ExtractorAssetState.needsCopy(targetRootFolder, extractorVersion);
-        if (!isSupportFilesMarkerCurrent()) {
-            refreshBundledSupportFiles();
-        }
-
-        migrateLegacyAppDataIfNeeded(targetRootFolder);
-
-        // Always ensure mods folder exists
-        File targetModsDir = new File(targetRootFolder, "mods");
-        if (!targetModsDir.exists() && !targetModsDir.mkdirs()) {
-            dismissSetupProgressDialog();
-            showSetupFailure("Failed to create the mods folder.");
-            return;
-        }
-
-        // Copy assets/ from internal
-        File targetAssetsDir = new File(targetRootFolder, "assets");
         try {
+            setupDiagnostics.step("Check data-folder access");
+            if (!ensureTargetRootFolderReady(targetRootFolder))
+                throw new IOException("The SOH folder is not writable. Check file access and storage availability.");
+
+            if (BuildConfig.DEBUG && getIntent().getBooleanExtra("soh_setup_failure", false)) {
+                setupDiagnostics.step("Copy extractor support files");
+                throw new IOException("Diagnostic test: cannot write " +
+                        new File(targetRootFolder, "assets/diagnostic-test.yaml"));
+            }
+
+            setupDiagnostics.step("Read bundled extractor revision");
+            String extractorVersion = getBundledExtractorVersion();
+            if (extractorVersion == null)
+                throw new IOException("The APK is missing a valid extractor.version file.");
+            boolean copyExtractor = ExtractorAssetState.needsCopy(targetRootFolder, extractorVersion);
+            setupDiagnostics.add("Extractor copy needed: " + copyExtractor);
+
+            if (!isSupportFilesMarkerCurrent()) {
+                setupDiagnostics.step("Refresh bundled support archive");
+                refreshBundledSupportFiles();
+            }
+
+            setupDiagnostics.step("Check legacy data");
+            migrateLegacyAppDataIfNeeded(targetRootFolder);
+            setupDiagnostics.step("Create mods folder");
+            File targetModsDir = new File(targetRootFolder, "mods");
+            if (!targetModsDir.isDirectory() && !targetModsDir.mkdirs())
+                throw new IOException("Cannot create " + targetModsDir);
+
+            File targetAssetsDir = new File(targetRootFolder, "assets");
             if (copyExtractor) {
-                // Invalidate first: an interrupted copy must never look complete.
+                setupDiagnostics.step("Invalidate extractor completion markers");
                 deleteRequiredFile(getSupportFilesMarkerFile(targetRootFolder));
                 deleteRequiredFile(new File(targetRootFolder, ExtractorAssetState.MARKER));
+                setupDiagnostics.step("Remove outdated extractor support files");
                 deleteRecursiveIfExists(targetAssetsDir);
-                if (!targetAssetsDir.mkdirs() && !targetAssetsDir.isDirectory()) {
-                    throw new IOException("Failed to create assets folder: " + targetAssetsDir.getAbsolutePath());
-                }
+                setupDiagnostics.step("Create extractor support folder");
+                if (!targetAssetsDir.mkdirs() && !targetAssetsDir.isDirectory())
+                    throw new IOException("Cannot create " + targetAssetsDir);
+                setupDiagnostics.step("Copy extractor support files");
                 AssetCopyUtil.copyAssetsToExternal(this, "assets", targetAssetsDir.getAbsolutePath());
-                Log.i("setupFiles", "Extractor files copied for revision " + extractorVersion);
-            } else {
-                Log.i("setupFiles", "Reusing unchanged extractor files");
             }
+            setupDiagnostics.step("Write extractor completion marker");
             ExtractorAssetState.markComplete(targetRootFolder, extractorVersion);
-        } catch (IOException e) {
-            e.printStackTrace();
-            setupFailed = true;
-            runOnUiThread(() -> Toast.makeText(this, "Error copying assets", Toast.LENGTH_LONG).show());
-        }
 
-        // The matching support archive is required and bundled with this APK.
-        File supportArchive = new File(targetRootFolder, "soh.o2r");
-        if (!isSupportFilesMarkerCurrent() || !supportArchive.isFile() || supportArchive.length() == 0) {
-            try (InputStream assetIn = getAssets().open("soh.o2r")) {
-                File targetOtrFile = new File(targetRootFolder, "soh.o2r");
-                targetOtrFile.delete();
-                try (OutputStream out = new FileOutputStream(targetOtrFile)) {
+            File supportArchive = new File(targetRootFolder, "soh.o2r");
+            if (!isSupportFilesMarkerCurrent() || !supportArchive.isFile() || supportArchive.length() == 0) {
+                setupDiagnostics.step("Copy bundled soh.o2r");
+                try (InputStream in = getAssets().open("soh.o2r");
+                     OutputStream out = new FileOutputStream(supportArchive)) {
                     byte[] buffer = new byte[COPY_BUFFER_SIZE];
                     int read;
-                    while ((read = assetIn.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                    }
+                    while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
                 }
-                runOnUiThread(() -> Toast.makeText(this, "soh.o2r copied", Toast.LENGTH_SHORT).show());
-            } catch (IOException e) {
-                Log.e("setupFiles", "Failed to copy bundled soh.o2r", e);
-                setupFailed = true;
             }
-        }
-
-        if (setupFailed) {
-            dismissSetupProgressDialog();
-            showSetupFailure("Required support files could not be copied. Please install a complete APK build.");
-            return;
-        }
-
-        try {
+            setupDiagnostics.step("Write support completion marker");
             writeSupportFilesMarker(targetRootFolder);
-        } catch (IOException e) {
-            Log.e("setupFiles", "Failed to write support files marker", e);
+            setupDiagnostics.add("Result: success");
+            saveSetupDiagnostics();
             dismissSetupProgressDialog();
-            showSetupFailure("Required support files could not be finalized.");
-            return;
+            activitySetupGate.succeed();
+        } catch (IOException | SecurityException e) {
+            setupDiagnostics.add("Available bytes at failure: " + targetRootFolder.getUsableSpace());
+            showSetupFailure(setupDiagnostics.failure(e));
         }
-
-        dismissSetupProgressDialog();
-        setupLatch.countDown();
     }
 
     private void migrateLegacyAppDataIfNeeded(File targetRootFolder) {
@@ -739,18 +719,66 @@ public class MainActivity extends SDLActivity{
         runOnUiThread(() -> Toast.makeText(this, "Existing save data checked", Toast.LENGTH_SHORT).show());
     }
 
-    private void showSetupFailure(String message) {
-        setupLatch.countDown();
-        runOnUiThread(() -> new AlertDialog.Builder(this)
-                .setTitle("Setup Failed")
-                .setMessage(message)
-                .setCancelable(false)
-                .setPositiveButton("Close", (dialog, which) -> finish())
-                .show());
+    private void saveSetupDiagnostics() {
+        if (setupDiagnostics == null) return;
+        try {
+            setupDiagnostics.write(new File(getFilesDir(), "setup-diagnostics.log"));
+        } catch (IOException | SecurityException e) {
+            Log.w("setupFiles", "Could not save private setup report", e);
+        }
+        try {
+            setupDiagnostics.write(new File(getTargetRootFolder(), "setup-diagnostics.log"));
+        } catch (IOException | SecurityException e) {
+            Log.w("setupFiles", "Could not save report in SOH folder");
+        }
     }
 
-
-
+    private void showSetupFailure(String message) {
+        boolean beforeStartup = !activitySetupGate.isReady();
+        activitySetupGate.fail();
+        dismissSetupProgressDialog();
+        if (setupDiagnostics == null) {
+            setupDiagnostics = new SetupDiagnostics(getTargetRootFolder(), getFilesDir());
+            setupDiagnostics.add(message);
+        }
+        saveSetupDiagnostics();
+        runOnUiThread(() -> {
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("Setup Failed")
+                    .setMessage(message + (beforeStartup ? "\n\nROM extraction has not started. " : "\n\n") +
+                            "Your saves and mods have not been removed. " +
+                            "Use Share details or Copy details to send the setup report.")
+                    .setCancelable(false)
+                    .setPositiveButton("Close", (d, which) -> {
+                        activitySetupGate.close();
+                        finish();
+                    })
+                    .setNegativeButton("Share details", null)
+                    .setNeutralButton("Copy details", null)
+                    .create();
+            dialog.setOnShowListener(d -> {
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_SUBJECT, "SOH setup diagnostic");
+                    share.putExtra(Intent.EXTRA_TEXT, setupDiagnostics.text());
+                    try {
+                        startActivity(Intent.createChooser(share, "Share setup report"));
+                    } catch (android.content.ActivityNotFoundException e) {
+                        Toast.makeText(this, "No sharing app available. Use Copy details.", Toast.LENGTH_LONG).show();
+                    }
+                });
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                    android.content.ClipboardManager clipboard =
+                            (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                            "SOH setup diagnostic", setupDiagnostics.text()));
+                    Toast.makeText(this, "Setup details copied", Toast.LENGTH_SHORT).show();
+                });
+            });
+            dialog.show();
+        });
+    }
 
     private native void nativeHandleSelectedFile(String filePath);
     private native void nativeDialogResult(int result);
@@ -894,6 +922,12 @@ public class MainActivity extends SDLActivity{
 
     public void SetFirstPersonAimingActive(boolean active) {
         mIsAiming = active;
+    }
+
+    @Override
+    protected void onDestroy() {
+        activitySetupGate.close();
+        super.onDestroy();
     }
 
     @Override

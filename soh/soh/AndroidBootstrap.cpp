@@ -12,12 +12,12 @@ extern "C" int Android_WaitForSetup(void) {
         return 0;
     }
     jclass cls = env->GetObjectClass(activity);
-    jmethodID wait = env->GetStaticMethodID(cls, "waitForSetupFromNative", "()V");
+    jmethodID wait = env->GetStaticMethodID(cls, "waitForSetupFromNative", "()Z");
     jmethodID getPath = env->GetStaticMethodID(cls, "getDataRootPathFromNative", "()Ljava/lang/String;");
     bool ready = false;
     if (wait && getPath && !env->ExceptionCheck()) {
-        env->CallStaticVoidMethod(cls, wait);
-        if (!env->ExceptionCheck()) {
+        const bool setupReady = env->CallStaticBooleanMethod(cls, wait);
+        if (!env->ExceptionCheck() && setupReady) {
             auto path = static_cast<jstring>(env->CallStaticObjectMethod(cls, getPath));
             if (path && !env->ExceptionCheck()) {
                 const char* utf = env->GetStringUTFChars(path, nullptr);

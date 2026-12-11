@@ -57,6 +57,9 @@ public class AssetCopyUtil {
                             out.write(buffer, 0, read);
                         }
 
+                    } catch (IOException e) {
+                        throw new IOException("Copying APK asset " + assetPath + " to " + externalPath + ": " +
+                                e.getMessage(), e);
                     } finally {
                         if (in != null) {
                             in.close();
