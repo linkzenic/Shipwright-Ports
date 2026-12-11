@@ -1,0 +1,75 @@
+name: Publish Apple App Source
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published, edited]
+  workflow_run:
+    workflows: ['Android, iOS and tvOS Release Builds']
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/apple-source.yml
+      - scripts/apple-source.py
+      - scripts/verify-apple-release-privacy.py
+      - tests/apple_source/**
+      - docs/apple-source/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-source-pages
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    if: >-
+      github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Test catalog validation
+        run: python3 -m unittest discover -s tests/apple_source -v
+      - name: Download the published iOS release on the runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p source-work
+          gh api repos/linkzenic/Shipwright-Ports/releases/latest > source-work/release.json
+          TAG=$(jq -r .tag_name source-work/release.json)
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-ports\.[0-9]+$ ]]
+          gh release download "$TAG" -R linkzenic/Shipwright-Ports --pattern "Ship-of-Harkinian-${TAG#v}-iOS-unsigned.ipa" --dir source-work
+      - name: Verify and generate source
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://raw.githubusercontent.com/linkzenic/Shipwright-Ports/fdf5a3c83ca759f5a84df8eee5b97c90e92ed536/soh/ios/AppIcon.png' -o source-work/icon.png
+          python3 scripts/apple-source.py --release source-work/release.json --ipa source-work/*.ipa --icon source-work/icon.png --output source-site
+          unzip -q source-work/*.ipa -d source-work/verified
+          python3 scripts/verify-apple-release-privacy.py 'source-work/verified/Payload/Ship of Harkinian.app'
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: source-site
+          retention-days: 1
+  deploy:
+    needs: catalog
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Verify publishing destination
+        run: |
+          test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
+          test "$GITHUB_ACTOR" = linkzenic
+      - name: Deploy source
+        id: deployment
+        uses: actions/deploy-pages@v4

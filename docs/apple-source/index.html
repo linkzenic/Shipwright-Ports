@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ship of Harkinian — Linkzenic Apple Downloads</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 720px; margin: 3rem auto; padding: 0 1.2rem; line-height: 1.65; }
+  img { width: 96px; border-radius: 22px; }
+  a { color: light-dark(#0757ab, #83bfff); overflow-wrap: anywhere; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 1rem; }
+  .buttons a { padding: .7rem 1rem; border: 1px solid; border-radius: 10px; text-decoration: none; }
+  code { overflow-wrap: anywhere; }
+</style>
+<img src="icon.png" alt="Ship of Harkinian app icon">
+<h1>Ship of Harkinian</h1>
+<p>Linkzenic's Apple ports of Harbour Masters' Ship of Harkinian.</p>
+<h2>iPhone and iPad</h2>
+<p>Install SideStore or AltStore Classic first, then add the Linkzenic source:</p>
+<p class="buttons">
+  <a href="sidestore://source?url=https%3A%2F%2Flinkzenic.github.io%2FShipwright-Ports%2Fsource.json">Add to SideStore</a>
+  <a href="altstore-classic://source?url=https%3A%2F%2Flinkzenic.github.io%2FShipwright-Ports%2Fsource.json">Add to AltStore Classic</a>
+</p>
+<p>Or copy this URL into your installer's Sources screen:<br>
+<a href="source.json">https://linkzenic.github.io/Shipwright-Ports/source.json</a></p>
+<p>This is a Classic-compatible source, not an AltStore PAL marketplace listing.
+The installer signs the app using your own setup; its normal signing and refresh requirements still apply.</p>
+<p>Back up your saves before switching installation methods or signing accounts.
+Keep the same signing identity when updating. Do not delete your existing app to update it.</p>
+<h2 id="apple-tv">Apple TV</h2>
+<p>tvOS is a separate download, not an app in this iPhone/iPad source.</p>
+<ol>
+  <li>Download the <strong>tvOS unsigned IPA</strong> from the latest compatible
+    <a href="https://github.com/linkzenic/Shipwright-Ports/releases">GitHub release</a>.</li>
+  <li>On a Mac, pair your Apple TV with Xcode first.</li>
+  <li>In AltServer, hold Option when opening its menu, choose <strong>Sideload .ipa…</strong>,
+    and select the tvOS IPA and paired Apple TV. Follow the signing prompts.</li>
+  <li>Keep track of signing expiration; this is manual sideloading, not automatic on-TV refreshing.</li>
+</ol>
+<p>See <a href="https://faq.altstore.io/release-notes/altserver">AltServer's Apple TV support documentation</a>.
+After installation, use the app's LAN file-transfer address to upload your supported files or download save backups.</p>
+<h2>Game files and cloud saves</h2>
+<p>You must supply your own compatible, legally sourced ROM. No ROMs, extracted game archives,
+or graphics packs are distributed here.</p>
+<p>Public unsigned builds have developer-provisioned cloud support disabled.
+Ordinary re-signing does not grant access to private iCloud containers. Cloud-enabled builds require
+your own developer containers and provisioning; see the
+<a href="https://github.com/linkzenic/Shipwright-Ports/blob/ports-9.3.2-integration/docs/APPLE_CLOUD_SIGNING.md">Apple cloud signing guide</a>.</p>
+<footer><a href="https://github.com/linkzenic/Shipwright-Ports">Source code and support</a> ·
+<a href="https://github.com/HarbourMasters/Shipwright">Upstream Ship of Harkinian</a></footer>
+</html>

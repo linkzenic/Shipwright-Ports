@@ -10,7 +10,11 @@ The repository was renamed from `Shipwright-Android` to `Shipwright-Ports`. Exis
 
 Download published builds from [Releases](https://github.com/linkzenic/Shipwright-Ports/releases). Read the notes for the release you install; the latest published release may not yet include every platform.
 
-**The unified Android, iOS, and tvOS release is available:** [9.3.1 Ports Release](https://github.com/linkzenic/Shipwright-Ports/releases/tag/v9.3.1-ports.1). GitHub Actions artifacts are build candidates, not published releases.
+**The unified Android, iOS, and tvOS release is available:** [Latest release](https://github.com/linkzenic/Shipwright-Ports/releases/latest). GitHub Actions artifacts are build candidates, not published releases.
+
+**iPhone/iPad:** Add the [Linkzenic source](https://linkzenic.github.io/Shipwright-Ports/) to SideStore or AltStore Classic to install and receive release updates. The source URL is `https://linkzenic.github.io/Shipwright-Ports/source.json`. This is not an AltStore PAL listing.
+
+**Apple TV:** Download the tvOS IPA from Releases and follow the [AltServer installation instructions](https://linkzenic.github.io/Shipwright-Ports/#apple-tv). tvOS is not included in the iPhone/iPad source.
 
 No game ROMs or extracted game assets are included. You must supply a supported, legally obtained Ocarina of Time ROM. Check compatibility with [the ROM checker](https://ship.equipment/) or [supported hashes](docs/supportedHashes.json).
 
