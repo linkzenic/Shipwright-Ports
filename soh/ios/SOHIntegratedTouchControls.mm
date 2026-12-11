@@ -90,7 +90,7 @@ UIFont* TouchFont(CGFloat size) {
     }
     return self;
 }
-- (void)shutdown { [self cancelInputs];[_displayLink invalidate];_displayLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)shutdown { TouchHud_SetRegularHudVisible(NO);[self cancelInputs];[_displayLink invalidate];_displayLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self]; }
 - (void)suspend:(NSNotification*)note { if(_editing)[self finishEditing:NO];_suspended=YES;[self cancelInputs]; }
 - (void)resume:(NSNotification*)note { _suspended=NO;[self rebuild]; }
 - (void)configure:(Config)config {
@@ -125,6 +125,7 @@ UIFont* TouchFont(CGFloat size) {
     [self publish];[self setNeedsDisplay];
 }
 - (void)publish {
+    TouchHud_SetRegularHudVisible(!_shown&&!_editing);
     std::array<float,30> anchors{};bool navi=false;
     if(_layout.width<=0||_layout.height<=0) return;
     for(auto& c:_layout.controls) if(c.slot>=0&&_placement.visible(c.key)) {
@@ -354,7 +355,7 @@ void SOHiOS_ConfigureIntegratedTouch(int style,float scale,float opacity,int lef
 void SOHiOS_ApplyIntegratedTouch(void* target,int enabled,int menuVisible) {
     UIWindow* window=(__bridge UIWindow*)target;
     if(!enabled||current.style==0) {
-        [integrated shutdown];[integrated removeFromSuperview];integrated=nil;TouchHud_Reset();return;
+        [integrated shutdown];[integrated removeFromSuperview];integrated=nil;TouchHud_SetRegularHudVisible(NO);TouchHud_Reset();return;
     }
     if(!integrated) {
         integrated=[[SOHIntegratedTouchOverlay alloc] initWithFrame:window.bounds];

@@ -23,6 +23,7 @@
 #include "soh/ObjectExtension/ActorMaximumHealth.h"
 #include "soh/Enhancements/speedrun/Speedrun.h"
 #include "soh/Enhancements/controls/TouchHud.h"
+#include "soh/Enhancements/controls/ControllerHud.h"
 
 #include "message_data_static.h"
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -3342,7 +3343,7 @@ void Interface_UpdateMagicBar(PlayState* play) {
                 (play->gameOverCtx.state == GAMEOVER_INACTIVE) && (play->transitionTrigger == TRANS_TRIGGER_OFF) &&
                 (play->transitionMode == TRANS_MODE_OFF) && !Play_InCsMode(play)) {
                 bool hasLens = false;
-                for (int buttonIndex = 1; buttonIndex < ((CVarGetInteger(CVAR_ENHANCEMENT("DpadEquips"), 0) != 0)
+                for (int buttonIndex = 1; buttonIndex < ((ControllerHud_DpadEquipsEnabled() != 0)
                                                              ? ARRAY_COUNT(gSaveContext.equips.buttonItems)
                                                              : 4);
                      buttonIndex++) {
@@ -3457,6 +3458,11 @@ void Interface_DrawLineupTick(PlayState* play) {
 void Interface_DrawMagicBar(PlayState* play) {
     InterfaceContext* interfaceCtx = &play->interfaceCtx;
     s16 magicDrop = R_MAGIC_BAR_LARGE_Y - R_MAGIC_BAR_SMALL_Y + 2;
+    const s16 thinMagicBar = ControllerHud_CompactMagicBar();
+    const s16 magicHeight = thinMagicBar ? 8 : 16;
+    const s16 magicFillTop = thinMagicBar ? 2 : 3;
+    const s16 magicFillBottom = thinMagicBar ? 6 : 10;
+    const s16 magicTextureStep = thinMagicBar ? 2 << 10 : 1 << 10;
     s16 magicBarY;
     Color_RGB8 magicbar_yellow = { 250, 250, 0 }; // Magic bar being used
     Color_RGB8 magicbar_green = { R_MAGIC_FILL_COLOR(0), R_MAGIC_FILL_COLOR(1),
@@ -3562,18 +3568,35 @@ void Interface_DrawMagicBar(PlayState* play) {
         gDPSetPrimColor(OVERLAY_DISP++, 0, 0, sMagicBorder.r, sMagicBorder.g, sMagicBorder.b, interfaceCtx->magicAlpha);
         gDPSetEnvColor(OVERLAY_DISP++, 100, 50, 50, 255);
 
+        if (thinMagicBar) {
+            const int heartCount = MAX(1, gSaveContext.healthCapacity / FULL_HEART_HEALTH);
+            const int heartsInRow = lineLength > 0 ? MIN(heartCount, lineLength) : heartCount;
+            const int width = heartsInRow * 10;
+            const int x = CVarGetInteger(CVAR_COSMETIC("HUD.MagicBar.PosType"), 0) == ORIGINAL_LOCATION
+                              ? getHealthMeterXOffset() + 25 : PosX_Start + 8;
+            const float capacity = MAX(gSaveContext.magicCapacity, 1);
+            ControllerHud_DrawMagicBorder(play, x, magicBarY, width,
+                                          sMagicBorder.r, sMagicBorder.g, sMagicBorder.b, interfaceCtx->magicAlpha);
+            if (gSaveContext.magicState == MAGIC_STATE_METER_FLASH_2) {
+                ControllerHud_DrawMagicFill(play, x, magicBarY, width, magicbar_yellow.r, magicbar_yellow.g,
+                    magicbar_yellow.b, interfaceCtx->magicAlpha, gSaveContext.magic / capacity);
+            }
+            ControllerHud_DrawMagicFill(play, x, magicBarY, width, magicbar_green.r, magicbar_green.g,
+                magicbar_green.b, interfaceCtx->magicAlpha,
+                (gSaveContext.magicState == MAGIC_STATE_METER_FLASH_2 ? gSaveContext.magicTarget : gSaveContext.magic) / capacity);
+        } else {
         OVERLAY_DISP =
-            Gfx_TextureIA8(OVERLAY_DISP, gMagicMeterEndTex, 8, 16, PosX_Start, magicBarY, 8, 16, 1 << 10, 1 << 10);
+            Gfx_TextureIA8(OVERLAY_DISP, gMagicMeterEndTex, 8, 16, PosX_Start, magicBarY, 8, magicHeight, 1 << 10, magicTextureStep);
 
         OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, gMagicMeterMidTex, 24, 16, PosX_MidEnd, magicBarY,
-                                      gSaveContext.magicCapacity, 16, 1 << 10, 1 << 10);
+                                      gSaveContext.magicCapacity, magicHeight, 1 << 10, magicTextureStep);
 
         gDPLoadTextureBlock(OVERLAY_DISP++, gMagicMeterEndTex, G_IM_FMT_IA, G_IM_SIZ_8b, 8, 16, 0,
                             G_TX_MIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, 3, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
         gSPWideTextureRectangle(OVERLAY_DISP++, ((rMagicBarX + gSaveContext.magicCapacity) + 8) << 2, magicBarY << 2,
-                                ((rMagicBarX + gSaveContext.magicCapacity) + 16) << 2, (magicBarY + 16) << 2,
-                                G_TX_RENDERTILE, 256, 0, 1 << 10, 1 << 10);
+                                ((rMagicBarX + gSaveContext.magicCapacity) + 16) << 2, (magicBarY + magicHeight) << 2,
+                                G_TX_RENDERTILE, 256, 0, 1 << 10, magicTextureStep);
 
         gDPPipeSync(OVERLAY_DISP++);
         gDPSetCombineLERP(OVERLAY_DISP++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, 0, 0, 0, PRIMITIVE, PRIMITIVE,
@@ -3589,18 +3612,18 @@ void Interface_DrawMagicBar(PlayState* play) {
                                  G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK,
                                  G_TX_NOLOD, G_TX_NOLOD);
 
-            gSPWideTextureRectangle(OVERLAY_DISP++, rMagicFillX << 2, (magicBarY + 3) << 2,
-                                    (rMagicFillX + gSaveContext.magic) << 2, (magicBarY + 10) << 2, G_TX_RENDERTILE, 0,
-                                    0, 1 << 10, 1 << 10);
+            gSPWideTextureRectangle(OVERLAY_DISP++, rMagicFillX << 2, (magicBarY + magicFillTop) << 2,
+                                    (rMagicFillX + gSaveContext.magic) << 2, (magicBarY + magicFillBottom) << 2, G_TX_RENDERTILE, 0,
+                                    0, 1 << 10, magicTextureStep);
 
             // Fill the rest of the bar with the normal magic color
             gDPPipeSync(OVERLAY_DISP++);
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, magicbar_green.r, magicbar_green.g, magicbar_green.b,
                             interfaceCtx->magicAlpha);
 
-            gSPWideTextureRectangle(OVERLAY_DISP++, rMagicFillX << 2, (magicBarY + 3) << 2,
-                                    (rMagicFillX + gSaveContext.magicTarget) << 2, (magicBarY + 10) << 2,
-                                    G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+            gSPWideTextureRectangle(OVERLAY_DISP++, rMagicFillX << 2, (magicBarY + magicFillTop) << 2,
+                                    (rMagicFillX + gSaveContext.magicTarget) << 2, (magicBarY + magicFillBottom) << 2,
+                                    G_TX_RENDERTILE, 0, 0, 1 << 10, magicTextureStep);
         } else {
             // Fill the whole bar with the normal magic color
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, magicbar_green.r, magicbar_green.g, magicbar_green.b,
@@ -3610,9 +3633,10 @@ void Interface_DrawMagicBar(PlayState* play) {
                                  G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK,
                                  G_TX_NOLOD, G_TX_NOLOD);
 
-            gSPWideTextureRectangle(OVERLAY_DISP++, rMagicFillX << 2, (magicBarY + 3) << 2,
-                                    (rMagicFillX + gSaveContext.magic) << 2, (magicBarY + 10) << 2, G_TX_RENDERTILE, 0,
-                                    0, 1 << 10, 1 << 10);
+            gSPWideTextureRectangle(OVERLAY_DISP++, rMagicFillX << 2, (magicBarY + magicFillTop) << 2,
+                                    (rMagicFillX + gSaveContext.magic) << 2, (magicBarY + magicFillBottom) << 2, G_TX_RENDERTILE, 0,
+                                    0, 1 << 10, magicTextureStep);
+        }
         }
     }
 
@@ -4152,7 +4176,7 @@ void Interface_DrawItemButtons(PlayState* play) {
     gDPPipeSync(OVERLAY_DISP++);
     gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
     gDPSetPrimColor(OVERLAY_DISP++, 0, 0, bButtonColor.r, bButtonColor.g, bButtonColor.b,
-                    TouchHud_IsActive() && !interfaceCtx->unk_1FA ? 0 : interfaceCtx->bAlpha);
+                    (TouchHud_IsActive() && !interfaceCtx->unk_1FA) || ControllerHud_IsActive() ? 0 : interfaceCtx->bAlpha);
     gDPSetEnvColor(OVERLAY_DISP++, 0, 0, 0, 255);
 
     OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, gButtonBackgroundTex, BBtn_Size, BBtn_Size, PosX_BtnB, PosY_BtnB,
@@ -4161,7 +4185,7 @@ void Interface_DrawItemButtons(PlayState* play) {
     // C-Left Button Color & Texture
     gDPPipeSync(OVERLAY_DISP++);
     gDPSetPrimColor(OVERLAY_DISP++, 0, 0, cLeftButtonColor.r, cLeftButtonColor.g, cLeftButtonColor.b,
-                    TouchHud_IsActive() ? 0 : interfaceCtx->cLeftAlpha);
+                    TouchHud_IsActive() || ControllerHud_IsActive() ? 0 : interfaceCtx->cLeftAlpha);
     gSPWideTextureRectangle(OVERLAY_DISP++, C_Left_BTN_Pos[0] << 2, C_Left_BTN_Pos[1] << 2,
                             (C_Left_BTN_Pos[0] + R_ITEM_BTN_WIDTH(1)) << 2,
                             (C_Left_BTN_Pos[1] + R_ITEM_BTN_WIDTH(1)) << 2, G_TX_RENDERTILE, 0, 0,
@@ -4169,7 +4193,7 @@ void Interface_DrawItemButtons(PlayState* play) {
 
     // C-Down Button Color & Texture
     gDPSetPrimColor(OVERLAY_DISP++, 0, 0, cDownButtonColor.r, cDownButtonColor.g, cDownButtonColor.b,
-                    TouchHud_IsActive() ? 0 : interfaceCtx->cDownAlpha);
+                    TouchHud_IsActive() || ControllerHud_IsActive() ? 0 : interfaceCtx->cDownAlpha);
     gSPWideTextureRectangle(OVERLAY_DISP++, C_Down_BTN_Pos[0] << 2, C_Down_BTN_Pos[1] << 2,
                             (C_Down_BTN_Pos[0] + R_ITEM_BTN_WIDTH(2)) << 2,
                             (C_Down_BTN_Pos[1] + R_ITEM_BTN_WIDTH(2)) << 2, G_TX_RENDERTILE, 0, 0,
@@ -4177,7 +4201,7 @@ void Interface_DrawItemButtons(PlayState* play) {
 
     // C-Right Button Color & Texture
     gDPSetPrimColor(OVERLAY_DISP++, 0, 0, cRightButtonColor.r, cRightButtonColor.g, cRightButtonColor.b,
-                    TouchHud_IsActive() ? 0 : interfaceCtx->cRightAlpha);
+                    TouchHud_IsActive() || ControllerHud_IsActive() ? 0 : interfaceCtx->cRightAlpha);
     gSPWideTextureRectangle(OVERLAY_DISP++, C_Right_BTN_Pos[0] << 2, C_Right_BTN_Pos[1] << 2,
                             (C_Right_BTN_Pos[0] + R_ITEM_BTN_WIDTH(3)) << 2,
                             (C_Right_BTN_Pos[1] + R_ITEM_BTN_WIDTH(3)) << 2, G_TX_RENDERTILE, 0, 0,
@@ -4237,6 +4261,7 @@ void Interface_DrawItemButtons(PlayState* play) {
                 temp = interfaceCtx->healthAlpha;
             }
 
+            if (ControllerHud_DrawNavi(play, temp, cUpLabelTextures[gSaveContext.language])) temp = 0;
             s16 naviX = C_Up_BTN_Pos[0] - LabelX_Navi;
             s16 naviY = C_Up_BTN_Pos[1] + LabelY_Navi;
             s16 naviWidth = 32;
@@ -4285,7 +4310,7 @@ void Interface_DrawItemButtons(PlayState* play) {
 
     // Empty C Button Arrows
     for (temp = 1; temp < 4; temp++) {
-        if (!TouchHud_IsActive() && gSaveContext.equips.buttonItems[temp] > 0xF0) {
+        if (!TouchHud_IsActive() && !ControllerHud_IsActive() && gSaveContext.equips.buttonItems[temp] > 0xF0) {
             s16 X_Margins_CL;
             s16 X_Margins_CR;
             s16 X_Margins_CD;
@@ -4436,11 +4461,12 @@ int16_t gItemIconWidth[] = { 30, 24, 24, 24, 16, 16, 16, 16 };
 int16_t gItemIconDD[] = { 550, 680, 680, 680, 1024, 1024, 1024, 1024 };
 
 void Interface_DrawItemIconTexture(PlayState* play, void* texture, s16 button) {
+    if (ControllerHud_ItemHidden(button)) return;
     if (TouchHud_ItemHidden(button)) return;
     OPEN_DISPS(play->state.gfxCtx);
     GraphicsContext* gfxCtx = play->state.gfxCtx;
     InterfaceContext* interfaceCtx = &play->interfaceCtx;
-    u8 isBombArrow = BombArrows_IsButtonBombArrow(button);
+    u8 isBombArrow = (!ControllerHud_IsActive() || button != ControllerHud_OcarinaSlot()) && BombArrows_IsButtonBombArrow(button);
     s16 X_Margins_CL;
     s16 X_Margins_CR;
     s16 X_Margins_CD;
@@ -4668,6 +4694,9 @@ void Interface_DrawItemIconTexture(PlayState* play, void* texture, s16 button) {
 
     s16 touchIconSize = gItemIconWidth[button];
     s16 iconStep = gItemIconDD[button] << 1;
+    if (ControllerHud_ItemRect(button, &ItemIconPos[button][0], &ItemIconPos[button][1], &touchIconSize)) {
+        iconStep = (32 << 10) / touchIconSize;
+    }
     if (TouchHud_ItemRect(button, &ItemIconPos[button][0], &ItemIconPos[button][1], &touchIconSize)) {
         iconStep = (32 << 10) / touchIconSize;
         // Keep native disable/fade alpha, while applying the user's touch opacity.
@@ -4686,10 +4715,15 @@ void Interface_DrawItemIconTexture(PlayState* play, void* texture, s16 button) {
     gDPLoadTextureBlock(OVERLAY_DISP++, texture, G_IM_FMT_RGBA, G_IM_SIZ_32b, 32, 32, 0, G_TX_NOMIRROR | G_TX_WRAP,
                         G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
-    gSPWideTextureRectangle(OVERLAY_DISP++, ItemIconPos[button][0] << 2, ItemIconPos[button][1] << 2,
-                            (ItemIconPos[button][0] + touchIconSize) << 2,
-                            (ItemIconPos[button][1] + touchIconSize) << 2, G_TX_RENDERTILE, 0, 0,
-                            iconStep, iconStep);
+    s16 controllerItemX = ItemIconPos[button][0] * 4;
+    s16 controllerItemY = ItemIconPos[button][1] * 4;
+    s16 controllerItemSize = touchIconSize * 4;
+    ControllerHud_ItemQuarterRect(button, &controllerItemX, &controllerItemY, &controllerItemSize);
+    gSPWideTextureRectangle(OVERLAY_DISP++, controllerItemX, controllerItemY,
+                            controllerItemX + controllerItemSize,
+                            controllerItemY + controllerItemSize, G_TX_RENDERTILE,
+                            ControllerHud_MirrorItem(button) ? (31 << 5) : 0, 0,
+                            ControllerHud_MirrorItem(button) ? -iconStep : iconStep, iconStep);
 
     if (isBombArrow) {
         s16 overlaySize = (button >= 4) ? 8 : 12;
@@ -4719,6 +4753,8 @@ static int16_t gItemAmmoY[] = { B_BUTTON_Y + 18, C_LEFT_BUTTON_Y + 17, C_DOWN_BU
                                 DPAD_UP_Y + 11,  DPAD_DOWN_Y + 11,     DPAD_LEFT_Y + 11,     DPAD_RIGHT_Y + 11 };
 
 void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
+    if (ControllerHud_IsActive() && button == ControllerHud_OcarinaSlot()) return;
+    if (ControllerHud_ItemHidden(button)) return;
     if (TouchHud_ItemHidden(button)) return;
     s16 i;
     s16 ammo;
@@ -4949,6 +4985,10 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
     }
 
     s16 touchAmmoSize;
+    if (ControllerHud_ItemRect(button, &ItemIconPos[button][0], &ItemIconPos[button][1], &touchAmmoSize)) {
+        ItemIconPos[button][0] += touchAmmoSize - 12;
+        ItemIconPos[button][1] += touchAmmoSize + 1;
+    }
     if (TouchHud_ItemRect(button, &ItemIconPos[button][0], &ItemIconPos[button][1], &touchAmmoSize)) {
         ItemIconPos[button][0] += touchAmmoSize - 12;
         ItemIconPos[button][1] += touchAmmoSize - 5;
@@ -4976,6 +5016,8 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
             ammo -= 10;
         }
 
+        if (!ControllerHud_DrawAmmo(play, button, i ? (void*)_gAmmoDigit0Tex[i] : NULL,
+                                    (void*)_gAmmoDigit0Tex[ammo])) {
         if (i != 0) {
             OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, (u8*)_gAmmoDigit0Tex[i], 8, 8, ItemIconPos[button][0],
                                           ItemIconPos[button][1], 8, 8, 1 << 10, 1 << 10);
@@ -4983,6 +5025,7 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
 
         OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, (u8*)_gAmmoDigit0Tex[ammo], 8, 8, ItemIconPos[button][0] + 6,
                                       ItemIconPos[button][1], 8, 8, 1 << 10, 1 << 10);
+        }
     } else if (GameInteractor_Should(VB_DRAW_AMMO_COUNT,
                                      ((i == ITEM_STICK) || (i == ITEM_NUT) || (i == ITEM_BOMB) || (i == ITEM_BOW) ||
                                       ((i >= ITEM_BOW_ARROW_FIRE) && (i <= ITEM_BOW_ARROW_LIGHT)) ||
@@ -5022,6 +5065,8 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
             ammo -= 10;
         }
 
+        if (!ControllerHud_DrawAmmo(play, button, i ? (void*)_gAmmoDigit0Tex[i] : NULL,
+                                    (void*)_gAmmoDigit0Tex[ammo])) {
         if (i != 0) {
             OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, (u8*)_gAmmoDigit0Tex[i], 8, 8, ItemIconPos[button][0],
                                           ItemIconPos[button][1], 8, 8, 1 << 10, 1 << 10);
@@ -5029,6 +5074,7 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
 
         OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, (u8*)_gAmmoDigit0Tex[ammo], 8, 8, ItemIconPos[button][0] + 6,
                                       ItemIconPos[button][1], 8, 8, 1 << 10, 1 << 10);
+        }
     }
 
     CLOSE_DISPS(play->state.gfxCtx);
@@ -5524,6 +5570,7 @@ void Interface_Draw(PlayState* play) {
 
         if (fullUi) {
             Interface_DrawItemButtons(play);
+            ControllerHud_DrawButtons(play);
         }
 
         gDPPipeSync(OVERLAY_DISP++);
@@ -5611,9 +5658,13 @@ void Interface_Draw(PlayState* play) {
                                    G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
 
             R_B_LABEL_DD = (1 << 10) / (WREG(37 + languageOffset) / 100.0f);
-            gSPWideTextureRectangle(OVERLAY_DISP++, BbtnPosX << 2, BbtnPosY << 2,
-                                    (BbtnPosX + DO_ACTION_TEX_WIDTH()) << 2, (BbtnPosY + DO_ACTION_TEX_HEIGHT()) << 2,
-                                    G_TX_RENDERTILE, 0, 0, R_B_LABEL_DD, R_B_LABEL_DD);
+            if (ControllerHud_IsActive()) {
+                ControllerHud_DrawBAction(play, interfaceCtx->doActionSegment[1]);
+            } else {
+                gSPWideTextureRectangle(OVERLAY_DISP++, BbtnPosX << 2, BbtnPosY << 2,
+                                        (BbtnPosX + DO_ACTION_TEX_WIDTH()) << 2, (BbtnPosY + DO_ACTION_TEX_HEIGHT()) << 2,
+                                        G_TX_RENDERTILE, 0, 0, R_B_LABEL_DD, R_B_LABEL_DD);
+            }
         }
 
         gDPPipeSync(OVERLAY_DISP++);
@@ -5655,7 +5706,7 @@ void Interface_Draw(PlayState* play) {
             Interface_DrawAmmoCount(play, 3, interfaceCtx->cRightAlpha);
         }
 
-        if (CVarGetInteger(CVAR_ENHANCEMENT("DpadEquips"), 0) != 0) {
+        if (ControllerHud_DpadEquipsEnabled() != 0) {
             // DPad is only greyed-out when all 4 DPad directions are too
             uint16_t dpadAlpha =
                 MAX(MAX(MAX(interfaceCtx->dpadUpAlpha, interfaceCtx->dpadDownAlpha), interfaceCtx->dpadLeftAlpha),
@@ -5702,7 +5753,7 @@ void Interface_Draw(PlayState* play) {
             gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
 
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, dPadColor.r, dPadColor.g, dPadColor.b, dpadAlpha);
-            if (fullUi && !TouchHud_IsActive()) {
+            if (fullUi && !TouchHud_IsActive() && !ControllerHud_DrawDpad(play, dpadAlpha)) {
                 gDPLoadTextureBlock(OVERLAY_DISP++, gDPadTex, G_IM_FMT_IA, G_IM_SIZ_16b, 32, 32, 0,
                                     G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK,
                                     G_TX_NOLOD, G_TX_NOLOD);
@@ -5711,10 +5762,10 @@ void Interface_Draw(PlayState* play) {
             }
 
             // DPad-Up Button Icon & Ammo Count
-            if (gSaveContext.equips.buttonItems[4] < 0xF0) {
+            if (ControllerHud_EffectiveItem(4, gSaveContext.equips.buttonItems[4], false) < 0xF0) {
                 gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, interfaceCtx->dpadUpAlpha);
                 gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATERGBA_PRIM, G_CC_MODULATERGBA_PRIM);
-                Interface_DrawItemIconTexture(play, gItemIcons[gSaveContext.equips.buttonItems[4]], 4);
+                Interface_DrawItemIconTexture(play, gItemIcons[ControllerHud_EffectiveItem(4, gSaveContext.equips.buttonItems[4], false)], 4);
                 gDPPipeSync(OVERLAY_DISP++);
                 gDPSetCombineLERP(OVERLAY_DISP++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0,
                                   PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);
@@ -5733,10 +5784,10 @@ void Interface_Draw(PlayState* play) {
             }
 
             // DPad-Left Button Icon & Ammo Count
-            if (gSaveContext.equips.buttonItems[6] < 0xF0) {
+            if (ControllerHud_EffectiveItem(6, gSaveContext.equips.buttonItems[6], false) < 0xF0) {
                 gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, interfaceCtx->dpadLeftAlpha);
                 gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATERGBA_PRIM, G_CC_MODULATERGBA_PRIM);
-                Interface_DrawItemIconTexture(play, gItemIcons[gSaveContext.equips.buttonItems[6]], 6);
+                Interface_DrawItemIconTexture(play, gItemIcons[ControllerHud_EffectiveItem(6, gSaveContext.equips.buttonItems[6], false)], 6);
                 gDPPipeSync(OVERLAY_DISP++);
                 gDPSetCombineLERP(OVERLAY_DISP++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0,
                                   PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);
@@ -5744,7 +5795,7 @@ void Interface_Draw(PlayState* play) {
             }
 
             // DPad-Right Button Icon & Ammo Count
-            if (gSaveContext.equips.buttonItems[7] < 0xF0) {
+            if (ControllerHud_EffectiveItem(7, gSaveContext.equips.buttonItems[7], false) < 0xF0 && !ControllerHud_HideDpadRight()) {
                 gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, interfaceCtx->dpadRightAlpha);
                 gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATERGBA_PRIM, G_CC_MODULATERGBA_PRIM);
                 Interface_DrawItemIconTexture(play, gItemIcons[gSaveContext.equips.buttonItems[7]], 7);
@@ -5809,7 +5860,7 @@ void Interface_Draw(PlayState* play) {
         gSPClearGeometryMode(OVERLAY_DISP++, G_CULL_BOTH);
         gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
         gDPSetPrimColor(OVERLAY_DISP++, 0, 0, aButtonColor.r, aButtonColor.g, aButtonColor.b, interfaceCtx->aAlpha);
-        if (fullUi && !TouchHud_IsActive()) {
+        if (fullUi && !TouchHud_IsActive() && !ControllerHud_IsActive()) {
             Interface_DrawActionButton(play, PosX_BtnA, PosY_BtnA);
         }
         gDPPipeSync(OVERLAY_DISP++);
@@ -5848,6 +5899,12 @@ void Interface_Draw(PlayState* play) {
                                         (actionX + actionSize) * 4, (actionY + actionHeight) * 4,
                                         G_TX_RENDERTILE, 0, 0, (DO_ACTION_TEX_WIDTH() << 10) / actionSize,
                                         (DO_ACTION_TEX_HEIGHT() << 10) / actionHeight);
+            }
+        } else if (ControllerHud_IsActive()) {
+            if (fullUi) {
+                void* actionTexture = ((interfaceCtx->unk_1EC < 2) || (interfaceCtx->unk_1EC == 3))
+                                          ? interfaceCtx->doActionSegment[0] : interfaceCtx->doActionSegment[1];
+                ControllerHud_DrawAction(play, actionTexture);
             }
         } else if ((interfaceCtx->unk_1EC < 2) || (interfaceCtx->unk_1EC == 3)) {
             Interface_DrawActionLabel(play->state.gfxCtx, interfaceCtx->doActionSegment[0]);

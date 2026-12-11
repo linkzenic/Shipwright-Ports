@@ -1,3 +1,4 @@
+#include "soh/Enhancements/controls/ControllerHud.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 #include "soh/ObjectExtension/ObjectExtension.h"
 #include "soh/ShipInit.hpp"
@@ -58,7 +59,7 @@ static s32 GetPressedEquipButtonIndex(PlayState* play) {
     if (CHECK_BTN_ALL(input->press.button, BTN_CRIGHT)) {
         return 3;
     }
-    if (CVarGetInteger(CVAR_ENHANCEMENT("DpadEquips"), 0)) {
+    if (ControllerHud_DpadEquipsEnabled()) {
         if (CHECK_BTN_ALL(input->press.button, BTN_DUP)) {
             return 4;
         }
@@ -122,7 +123,7 @@ static void ClearOtherBombSlotButtons(PlayState* play, s32 targetButtonIndex) {
 }
 
 static void ClearOtherBowFamilyButtons(PlayState* play, s32 targetButtonIndex) {
-    bool dpadEnabled = CVarGetInteger(CVAR_ENHANCEMENT("DpadEquips"), 0);
+    bool dpadEnabled = ControllerHud_DpadEquipsEnabled();
     s32 maxButton = dpadEnabled ? 7 : 3;
 
     for (s32 buttonIndex = 1; buttonIndex <= maxButton; buttonIndex++) {

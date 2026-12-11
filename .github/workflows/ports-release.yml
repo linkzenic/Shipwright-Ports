@@ -2,7 +2,7 @@ name: Android, iOS and tvOS Release Builds
 
 on:
   push:
-    branches: [ports-9.3.2-integration]
+    branches: [ports-9.3.2-release.2]
   workflow_dispatch:
 
 permissions:
@@ -24,7 +24,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           submodules: recursive
+      - name: Check public source and platform regressions
+        run: |
+          python3 tests/stats_platform/run.py
+          mkdir -p build
+          python3 tests/apple_release_privacy/run.py
+          test ! -e soh/ios/TVOSStorage.mm
+          git diff --exit-code fdf5a3c83ca759f5a84df8eee5b97c90e92ed536 -- soh/ios/Assets.xcassets soh/ios/Info-tvOS.plist.in
       - name: Install host dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build libzip-dev libpng-dev zlib1g-dev
       - name: Generate ROM-free support archive
@@ -65,7 +73,7 @@ jobs:
       - name: Build release app
         env:
           SOH_IOS_VERSION: 9.3.2
-          SOH_IOS_BUILD_NUMBER: '22'
+          SOH_IOS_BUILD_NUMBER: '23'
           SOH_IOS_DISPLAY_NAME: Ship of Harkinian
           SOH_ENABLE_ICLOUD: 'OFF'
           DEPLOYMENT_TARGET: '15.0'
@@ -79,7 +87,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")" = 9.3.2
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" = 22
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" = 23
           EXPECTED=com.shipofharkinian.ios
           if [ "$PLATFORM" = tvOS ]; then EXPECTED=com.shipofharkinian.tvos; fi
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = "$EXPECTED"
@@ -93,7 +101,7 @@ jobs:
 
   publish:
     needs: [android, apple]
-    if: github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' && github.ref == 'refs/heads/ports-9.3.2-integration'
+    if: github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' && github.ref == 'refs/heads/ports-9.3.2-release.2'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -101,7 +109,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: linkzenic/Shipwright-Ports
-      RELEASE_TAG: v9.3.2-ports.1
+      RELEASE_TAG: v9.3.2-ports.2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -125,19 +133,20 @@ jobs:
                   info = plistlib.loads(z.read('Payload/Ship of Harkinian.app/Info.plist'))
                   assert info['CFBundleIdentifier'] == bundle
                   assert info['CFBundleDisplayName'] == 'Ship of Harkinian'
-                  assert info['CFBundleShortVersionString'] == '9.3.2' and info['CFBundleVersion'] == '22'
+                  assert info['CFBundleShortVersionString'] == '9.3.2' and info['CFBundleVersion'] == '23'
           PY
       - name: Create complete draft and publish
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
           test "$GITHUB_ACTOR" = linkzenic
-          test "$RELEASE_TAG" = v9.3.2-ports.1
+          test "$RELEASE_TAG" = v9.3.2-ports.2
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite it.'
             exit 1
           fi
-          gh release create "$RELEASE_TAG" release-assets/*.apk release-assets/*.ipa --target "$GITHUB_SHA" --title 'Ship of Harkinian — 9.3.2' --notes-file docs/releases/9.3.2-ports.1.md --draft
+          python3 scripts/name-release-assets.py release-assets "$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" release-assets/*.apk release-assets/*.ipa --target "$GITHUB_SHA" --title 'Ship of Harkinian — 9.3.2-ports.2' --notes-file docs/releases/9.3.2-ports.2.md --draft
           gh release view "$RELEASE_TAG" --json isDraft,targetCommitish,assets | jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and (.assets | length == 3 and all(.[]; .state == "uploaded" and .size > 0))'
           test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
           test "$GITHUB_ACTOR" = linkzenic

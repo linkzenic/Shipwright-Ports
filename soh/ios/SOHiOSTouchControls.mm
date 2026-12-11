@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "SOHiOSTouchControls.h"
+#include "soh/Enhancements/controls/TouchHud.h"
 
 namespace {
 
@@ -667,11 +668,13 @@ typedef NS_ENUM(NSInteger, SOHAndroidButtonShape) {
 }
 
 - (void)toggleControlsVisibility {
+    [self cancelAllInputs];
     self.controlsHiddenByUser = !self.controlsHiddenByUser;
     [self applyVisibility];
 }
 
 - (void)applyVisibility {
+    TouchHud_SetRegularHudVisible(self.controlsHiddenByUser);
     BOOL hideGameplayControls = self.controlsHiddenByUser || self.menuVisible;
     for (UIView* view in self.controlGroup.subviews) {
         view.hidden = hideGameplayControls;
@@ -852,6 +855,7 @@ static void ApplyTouchControlsState() {
     }
     SOHiOS_ApplyIntegratedTouch((__bridge void*)window,NO,NO);
     if (!sTouchControlsDesired) {
+        TouchHud_SetRegularHudVisible(NO);
         [sTouchOverlay cancelAllInputs];
         [sTouchOverlay removeFromSuperview];
         sTouchOverlay = nil;
@@ -873,6 +877,7 @@ static void ApplyTouchControlsState() {
         [window addSubview:sTouchOverlay];
     }
     [sTouchOverlay setSOHMenuVisible:sTouchControlsMenuVisible.load()];
+    [sTouchOverlay applyVisibility];
     [window bringSubviewToFront:sTouchOverlay];
 }
 

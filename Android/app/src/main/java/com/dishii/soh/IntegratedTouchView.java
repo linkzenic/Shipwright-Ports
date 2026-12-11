@@ -240,6 +240,7 @@ final class IntegratedTouchView extends View {
             anchors[c.slot*3+2] = Math.min(c.bounds.width(), c.bounds.height())*.76f/getHeight();
             if (c.slot == 8) naviUtilityIcon = c.key.equals("fairy") || c.key.equals("map") || (mode==3&&c.key.equals("cu"));
         }
+        host.setRegularHudVisible(enabled && !shown && !editing);
         host.integratedTouchLayout(anchors, enabled && shown && !editing && !suspended && (state & 1) == 0, naviUtilityIcon);
     }
 

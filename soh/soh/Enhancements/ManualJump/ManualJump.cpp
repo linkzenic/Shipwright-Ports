@@ -4,6 +4,25 @@
 #include "soh/ShipInit.hpp"
 #include "ManualJump.h"
 #include <SDL.h>
+#include <ship/Context.h>
+#include <ship/controller/controldeck/ControlDeck.h>
+#include <ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h>
+
+extern "C" void ManualJump_EnsureDefaultBinding(void) {
+    if (!CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"), 0))
+        return;
+    const auto controller = Ship::Context::GetRawInstance()->GetControlDeck()->GetControllerByPort(0);
+    if (!controller)
+        return;
+    const auto button = controller->GetButton(BTN_CUSTOM_JUMP);
+    if (!button || !button->GetAllButtonMappings().empty())
+        return;
+    auto mapping =
+        std::make_shared<Ship::SDLButtonToButtonMapping>(0, BTN_CUSTOM_JUMP, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+    button->AddButtonMapping(mapping);
+    mapping->SaveToConfig();
+    button->SaveButtonMappingIdsToConfig();
+}
 
 extern "C" {
 #include "functions.h"
@@ -54,11 +73,11 @@ static bool CanManualJump(Player* player, PlayState* play, Input* input) {
     // Check mode flags as well: ordinary actions can remain installed during transitions.
     constexpr uint32_t blockedState1 =
         PLAYER_STATE1_LOADING | PLAYER_STATE1_INPUT_DISABLED | PLAYER_STATE1_DEAD | PLAYER_STATE1_TALKING |
-        PLAYER_STATE1_START_CHANGING_HELD_ITEM | PLAYER_STATE1_GETTING_ITEM |
-        PLAYER_STATE1_CHARGING_SPIN_ATTACK | PLAYER_STATE1_READY_TO_FIRE | PLAYER_STATE1_SWINGING_BOTTLE |
-        PLAYER_STATE1_HANGING_OFF_LEDGE | PLAYER_STATE1_CLIMBING_LEDGE | PLAYER_STATE1_CLIMBING_LADDER |
-        PLAYER_STATE1_FIRST_PERSON | PLAYER_STATE1_SHIELDING | PLAYER_STATE1_ON_HORSE | PLAYER_STATE1_DAMAGED |
-        PLAYER_STATE1_IN_WATER | PLAYER_STATE1_IN_ITEM_CS | PLAYER_STATE1_IN_CUTSCENE | PLAYER_STATE1_FLOOR_DISABLED;
+        PLAYER_STATE1_START_CHANGING_HELD_ITEM | PLAYER_STATE1_GETTING_ITEM | PLAYER_STATE1_CHARGING_SPIN_ATTACK |
+        PLAYER_STATE1_READY_TO_FIRE | PLAYER_STATE1_SWINGING_BOTTLE | PLAYER_STATE1_HANGING_OFF_LEDGE |
+        PLAYER_STATE1_CLIMBING_LEDGE | PLAYER_STATE1_CLIMBING_LADDER | PLAYER_STATE1_FIRST_PERSON |
+        PLAYER_STATE1_SHIELDING | PLAYER_STATE1_ON_HORSE | PLAYER_STATE1_DAMAGED | PLAYER_STATE1_IN_WATER |
+        PLAYER_STATE1_IN_ITEM_CS | PLAYER_STATE1_IN_CUTSCENE | PLAYER_STATE1_FLOOR_DISABLED;
     constexpr uint32_t blockedState2 =
         PLAYER_STATE2_GRABBED_BY_ENEMY | PLAYER_STATE2_MOVING_DYNAPOLY | PLAYER_STATE2_GRABBING_DYNAPOLY |
         PLAYER_STATE2_UNDERWATER | PLAYER_STATE2_DIVING | PLAYER_STATE2_FROZEN | PLAYER_STATE2_PAUSE_MOST_UPDATING |
@@ -82,10 +101,9 @@ static bool CanManualJump(Player* player, PlayState* play, Input* input) {
 // This hook runs even while the pause menu stops player updates. Buffered input
 // must not survive a pause, scene change, interruption or elapsed input window.
 static void UpdateVaultPress() {
-    if (sVaultPressPending &&
-        (gPlayState == nullptr || gPlayState != sBufferedPlay ||
-         uint32_t(SDL_GetTicks() - sVaultPressTime) > VAULT_BUFFER_MS ||
-         !CanManualJump(sBufferedPlayer, gPlayState, &gPlayState->state.input[0]))) {
+    if (sVaultPressPending && (gPlayState == nullptr || gPlayState != sBufferedPlay ||
+                               uint32_t(SDL_GetTicks() - sVaultPressTime) > VAULT_BUFFER_MS ||
+                               !CanManualJump(sBufferedPlayer, gPlayState, &gPlayState->state.input[0]))) {
         ClearVaultPress();
     }
 }
@@ -97,10 +115,10 @@ static bool MovingIntoLowObstacle(Player* player) {
     // Types 2/3 are the existing short step-ups: the same fence can be a
     // low vault for adult Link and a step-up for child Link. Type 4 and
     // swimming exits retain their original climbing behavior.
-    const bool lowObstacle = player->ledgeClimbType == 1 ||
-                             ((player->ledgeClimbType == 2 || player->ledgeClimbType == 3) &&
-                              player->yDistToLedge < player->ageProperties->unk_14 &&
-                              !(player->stateFlags1 & PLAYER_STATE1_IN_WATER));
+    const bool lowObstacle =
+        player->ledgeClimbType == 1 ||
+        ((player->ledgeClimbType == 2 || player->ledgeClimbType == 3) &&
+         player->yDistToLedge < player->ageProperties->unk_14 && !(player->stateFlags1 & PLAYER_STATE1_IN_WATER));
     return lowObstacle && player->linearVelocity > 0.0f &&
            (player->actor.bgCheckFlags & BGCHECKFLAG_PLAYER_WALL_INTERACT) && ABS(wallYawDiff) < 0x3000;
 }

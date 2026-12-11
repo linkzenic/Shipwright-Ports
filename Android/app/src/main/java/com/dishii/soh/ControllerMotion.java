@@ -82,6 +82,10 @@ final class ControllerMotion implements InputManager.InputDeviceListener {
         }
     }
 
+    synchronized boolean has(String name) {
+        return motion.containsKey(name);
+    }
+
     synchronized float[] read(String name) {
         Motion m = motion.get(name);
         if (m == null) return null;

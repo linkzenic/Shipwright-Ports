@@ -63,6 +63,9 @@ public class MainActivity extends SDLActivity{
     public float[] getControllerGyro(String name) {
         return controllerMotion == null ? null : controllerMotion.read(name);
     }
+    public boolean hasControllerGyro(String name) {
+        return controllerMotion != null && controllerMotion.has(name);
+    }
 
     SharedPreferences preferences;
     private final SetupGate activitySetupGate = new SetupGate();
@@ -85,7 +88,7 @@ public class MainActivity extends SDLActivity{
     private static final int TOUCH_FACE_BUTTON_LAYOUT_GAMECUBE = 2;
     private static final String SUPPORT_FILES_VERSION_MARKER = ".android_support_files_version";
     // Bump only for support archive/layout changes. Extractor YAML is content-versioned separately.
-    private static final String SUPPORT_FILES_VERSION = "soh-9.3.2-torch-support-1";
+    private static final String SUPPORT_FILES_VERSION = "soh-9.3.2-controller-hud-support-2";
     private AlertDialog dataRootMigrationDialog;
     private AlertDialog setupProgressDialog;
 
@@ -983,6 +986,7 @@ public class MainActivity extends SDLActivity{
     private float rightStickStartX;
     private float rightStickStartY;
     private boolean touchControlsMenuVisible = false;
+    native void setRegularHudVisible(boolean visible);
     private IntegratedTouchView integratedTouchView;
     private boolean integratedLookHeld;
     native int integratedTouchState();
@@ -1265,6 +1269,7 @@ public class MainActivity extends SDLActivity{
                 return;
             }
         }
+        setRegularHudVisible(!touchControlsDisabled && preferences.getBoolean(PREF_TOUCH_CONTROLS_HIDDEN, false));
         overlayView.setVisibility(touchControlsDisabled || touchControlsMenuVisible ? View.GONE : View.VISIBLE);
 
         if (buttonGroup != null) {

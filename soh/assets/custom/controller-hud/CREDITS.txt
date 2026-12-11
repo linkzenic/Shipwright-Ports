@@ -1,0 +1,10 @@
+Controller HUD artwork
+
+Project Restoration preset: HD HUD artwork by the Project Restoration team.
+https://restoration.zora.re/hd-hud
+ZR plate adapted from the ReMasked in-game HUD.
+Used with permission.
+
+Wind Waker HD button artwork by Hyrule Hysteria, used with the creator's permission.
+https://gamebanana.com/mods/715287
+Only HUD artwork is used; no game patch or game assets are bundled.

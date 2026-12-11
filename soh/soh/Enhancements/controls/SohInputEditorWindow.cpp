@@ -4,6 +4,7 @@
 #include <ship/Context.h>
 
 #include "SohInputEditorWindow.h"
+#include "MobileGyro.h"
 #include "soh/OTRGlobals.h"
 #include "soh/SohGui/SohMenu.h"
 #include "soh/SohGui/SohGui.hpp"
@@ -1192,30 +1193,55 @@ void SohInputEditorWindow::DrawAddGyroMappingButton(uint8_t port) {
 }
 
 void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
-#ifdef __ANDROID__
-    const std::string sourceKey = StringHelper::Sprintf(CVAR_PREFIX_CONTROLLERS ".GyroMappings.P%d.AndroidSource", port);
-    int source = CVarGetInteger(sourceKey.c_str(), 0) == 1 ? 1 : 0;
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+    MobileGyro::Ensure(port);
+    bool enabled = MobileGyro::Enabled(port);
+    if (ImGui::Checkbox("Enable Gyro", &enabled))
+        MobileGyro::Enable(port, enabled);
+    if (!enabled)
+        return;
+    bool showSourceSelector = true;
+#ifdef __TVOS__
+    showSourceSelector = MobileGyro::NeedsControllerSelection(port);
+    if (!showSourceSelector)
+        ImGui::TextUnformatted(MobileGyro::SelectedName(port).c_str());
+#endif
     ImGui::SetNextItemWidth(SCALE_IMGUI_SIZE(180));
-    if (ImGui::Combo("Gyro Source", &source, "Device\0Controller\0")) {
-        CVarSetInteger(sourceKey.c_str(), source);
-        Ship::Context::GetRawInstance()->GetConsoleVariables()->Save();
+    if (showSourceSelector && ImGui::BeginCombo("Gyro Source", MobileGyro::SelectedName(port).c_str())) {
+        if (MobileGyro::BuiltinAvailable() && ImGui::Selectable("Built-in gyro", !MobileGyro::UsesController(port)))
+            MobileGyro::Select(port, nullptr);
+        const auto sources = MobileGyro::Sources();
+        for (const auto& entry : sources) {
+            ImGui::PushID(entry.instance);
+            const int duplicates = std::count_if(sources.begin(), sources.end(),
+                [&](const auto& other) { return entry.name == other.name; });
+            const auto label = duplicates > 1 ? entry.name + " (#" + std::to_string(entry.instance) + ")" : entry.name;
+            if (ImGui::Selectable(label.c_str()))
+                MobileGyro::Select(port, &entry);
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
     }
-    ImGui::TextWrapped(source == 0 ? "Use the phone or handheld's built-in gyro."
-                                  : "Use a motion-capable controller assigned to this player. No device fallback.");
+    int source = MobileGyro::UsesController(port) ? 1 : 0;
+#ifndef __TVOS__
+    ImGui::TextWrapped(source == 0 ? "Use the device's built-in gyro."
+                                  : "Use the selected controller's gyro. No automatic source fallback.");
+#endif
 #endif
     auto mapping =
         Ship::Context::GetRawInstance()->GetControlDeck()->GetControllerByPort(port)->GetGyro()->GetGyroMapping();
     if (mapping != nullptr) {
         auto id = mapping->GetGyroMappingId();
+#if !defined(__ANDROID__) && !defined(__IOS__) && !defined(__TVOS__)
         ImGui::AlignTextToFramePadding();
         ImGui::SetNextItemOpen(true, ImGuiCond_Once);
         ImGui::BulletText("%s", mapping->GetPhysicalDeviceName().c_str());
         DrawRemoveGyroMappingButton(port, id);
+#endif
 
         static float sPitch, sYaw = 0.0f;
-#ifdef __ANDROID__
-        auto androidMapping = std::dynamic_pointer_cast<Ship::SDLGyroMapping>(mapping);
-        bool receiving = androidMapping && androidMapping->ReadAndroidGyro(sPitch, sYaw);
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+        bool receiving = MobileGyro::Read(port, sPitch, sYaw);
         ImGui::TextUnformatted(receiving ? "Motion sensor connected" : "No motion data from selected source");
 #else
         mapping->UpdatePad(sPitch, sYaw);
@@ -1244,8 +1270,8 @@ void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
             int horizontal = CVarGetInteger((gainKey + "HorizontalSensitivity").c_str(), source == 1 ? 150 : mapping->GetSensitivityPercent());
             int vertical = CVarGetInteger((gainKey + "VerticalSensitivity").c_str(), source == 1 ? 100 : mapping->GetSensitivityPercent());
 #else
-            const std::string gainKey = StringHelper::Sprintf(CVAR_PREFIX_CONTROLLERS ".GyroMappings.P%d.Controller", port);
-            int horizontal = CVarGetInteger((gainKey + "HorizontalSensitivity").c_str(), 150);
+            const std::string gainKey = StringHelper::Sprintf(CVAR_PREFIX_CONTROLLERS ".GyroMappings.P%d.%s", port, source == 1 ? "Controller" : "Device");
+            int horizontal = CVarGetInteger((gainKey + "HorizontalSensitivity").c_str(), source == 1 ? 150 : 100);
             int vertical = CVarGetInteger((gainKey + "VerticalSensitivity").c_str(), 100);
 #endif
             ImGui::SetNextItemWidth(SCALE_IMGUI_SIZE(160));
@@ -1636,28 +1662,6 @@ void SohInputEditorWindow::DrawLinkTab() {
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
 
-        if (mOpenManualJumpMenu) {
-            ImGui::SetNextItemOpen(true);
-        }
-        if (ImGui::CollapsingHeader("Manual Jump (Experimental)")) {
-            ImGui::BeginDisabled(CVarGetInteger(CVAR_SETTING("DisableChanges"), 0));
-            CVarCheckbox("Enable Manual Jump (Experimental)", CVAR_ENHANCEMENT("ManualJump"),
-                         CheckboxOptions().Tooltip("Use the Jump binding for grounded jumps. Unchecked restores the "
-                                                   "game's default automatic ledge jumps."));
-            DrawButtonLine("Jump", portIndex, BTN_CUSTOM_JUMP);
-            static std::vector<const char*> vaultModes = { "Automatic", "Manual" };
-            CVarCombobox("Vaulting Mode", CVAR_ENHANCEMENT("ManualJumpVaultMode"), vaultModes,
-                         UIWidgets::ComboboxOptions().DefaultIndex(1).Tooltip(
-                             "Automatic keeps native vaults and short step-ups. Manual requires Jump while moving "
-                             "into these obstacles, with a 180 ms buffer. Tall climbs and A-button climbing remain "
-                             "unchanged. Manual Jump must be enabled."));
-            ImGui::TextWrapped("Bind a button or key with +. Unchecked uses default jump behavior; your binding is saved.");
-            ImGui::EndDisabled();
-        }
-        if (mOpenManualJumpMenu) {
-            ImGui::SetScrollY(0.0f);
-            mOpenManualJumpMenu = false;
-        }
 
         if (ImGui::CollapsingHeader("Buttons", NULL, ImGuiTreeNodeFlags_DefaultOpen)) {
             DrawButtonLine("A", portIndex, BTN_A, CHIP_COLOR_N64_BLUE);
@@ -1730,6 +1734,27 @@ void SohInputEditorWindow::DrawLinkTab() {
             ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.133f, 0.133f, 0.133f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+        }
+
+        if (mOpenManualJumpMenu) {
+            ImGui::SetNextItemOpen(true);
+        }
+        if (ImGui::CollapsingHeader("Manual Jump")) {
+            ImGui::BeginDisabled(CVarGetInteger(CVAR_SETTING("DisableChanges"), 0));
+            ImGui::TextWrapped("Enable Manual Jump in Enhancements > Quality of Life.");
+            DrawButtonLine("Jump", portIndex, BTN_CUSTOM_JUMP);
+            static std::vector<const char*> vaultModes = { "Automatic", "Manual" };
+            CVarCombobox("Vaulting Mode", CVAR_ENHANCEMENT("ManualJumpVaultMode"), vaultModes,
+                         UIWidgets::ComboboxOptions().DefaultIndex(1).Tooltip(
+                             "Automatic keeps native vaults and short step-ups. Manual requires Jump while moving "
+                             "into these obstacles, with a 180 ms buffer. Tall climbs and A-button climbing remain "
+                             "unchanged. Manual Jump must be enabled."));
+            ImGui::TextWrapped("Default: left-stick click (L3). Use + to change the Jump binding.");
+            ImGui::EndDisabled();
+        }
+        if (mOpenManualJumpMenu) {
+            ImGui::SetScrollHereY(1.0f);
+            mOpenManualJumpMenu = false;
         }
 
         ImGui::PopStyleColor();

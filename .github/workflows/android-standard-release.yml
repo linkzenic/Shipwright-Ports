@@ -1,8 +1,8 @@
-name: Android Setup Diagnostic
+name: Android Standard Release
 
 on:
   push:
-    branches: [android-setup-diagnostic-22]
+    branches: [android-9.3.2-release.2]
   workflow_dispatch:
   workflow_call:
 
@@ -45,6 +45,11 @@ jobs:
           javac -d "$RUNNER_TEMP/soh-setup-tests" Android/app/src/main/java/com/dishii/soh/SetupGate.java Android/app/src/main/java/com/dishii/soh/SetupDiagnostics.java tests/android_setup/SetupDiagnosticsTest.java
           java -cp "$RUNNER_TEMP/soh-setup-tests" com.dishii.soh.SetupDiagnosticsTest
           python3 tests/bombchu_bowling/run.py
+          python3 tests/stats_platform/run.py
+          for test in layout bindings gyro_sources; do
+            g++ -std=c++20 -I. "tests/controller_hud/$test.cpp" -o "$RUNNER_TEMP/hud-$test"
+            "$RUNNER_TEMP/hud-$test"
+          done
       - name: Check touch input routing
         run: |
           for test in ocarina right_stick bindings; do
@@ -95,12 +100,12 @@ jobs:
         run: |
           APK=$(find Android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
           test -n "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.linkzenic.soh' versionCode='22' versionName='9.3.2-ports.1-diagnostic.1'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.linkzenic.soh' versionCode='23' versionName='9.3.2-ports.2'"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | grep -F 'certificate SHA-256 digest: f608b8ed8a09fd6c8890dee105f3268ad5577638ec3aa2544ff4618f399efd3e'
           sha256sum "$APK"
       - uses: actions/upload-artifact@v4
         with:
-          name: SOH-9.3.2-ports.1-Android-setup-diagnostic.1
+          name: SOH-9.3.2-Android
           path: Android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14

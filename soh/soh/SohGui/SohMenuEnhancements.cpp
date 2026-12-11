@@ -14,6 +14,7 @@
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <soh/ResourceManagerHelpers.h>
 #include "soh/ShipInit.hpp"
+#include "soh/Enhancements/ManualJump/ManualJump.h"
 
 extern "C" {
 #include "functions.h"
@@ -371,6 +372,15 @@ void SohMenu::AddMenuEnhancements() {
         .Options(CheckboxOptions().Tooltip(
             "Butterflies will transform into a fairy as soon as you approach them with a Deku Stick, "
             "skipping the need to stand still and let the butterfly land on your stick."));
+
+    AddWidget(path, "Manual Jump", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_ENHANCEMENT("ManualJump"))
+        .Callback([](WidgetInfo&) { ManualJump_EnsureDefaultBinding(); })
+        .Options(CheckboxOptions().Tooltip(
+            "Enable experimental manual jumping instead of automatic ledge jumps. "
+            "For physical controllers, defaults to left-stick click (L3) when no Jump binding exists. "
+            "Change the controller binding and vaulting options under Settings > Controls > Manual Jump. "
+            "Configure touch Jump assignments under Settings > Touch Controls."));
 
     AddWidget(path, "Allow Dropping Throw-Only Objects", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_ENHANCEMENT("DropThrowOnlyObjects"))

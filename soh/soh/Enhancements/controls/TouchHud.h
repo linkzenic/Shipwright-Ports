@@ -4,6 +4,8 @@
 extern "C" {
 #endif
 int TouchHud_IsActive(void);
+int TouchHud_RegularHudVisible(void);
+void TouchHud_SetRegularHudVisible(int visible);
 int TouchHud_ItemHidden(int slot);
 int TouchHud_ItemRect(int slot, int16_t* x, int16_t* y, int16_t* size);
 void TouchHud_MarkContent(int slot);

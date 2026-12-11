@@ -11,6 +11,7 @@
 #include <ship/Context.h>
 #include <algorithm>
 #include "soh/Enhancements/controls/TouchHudBindings.h"
+#include "soh/Enhancements/controls/ControllerHud.h"
 #ifdef __ANDROID__
 #include <jni.h>
 #include <SDL2/SDL.h>
@@ -762,19 +763,6 @@ void SohMenu::AddMenuSettings() {
     path.sidebarName = "Controls";
     path.column = SECTION_COLUMN_1;
     AddSidebarEntry("Settings", "Controls", 2);
-    AddWidget(path, "Manual Jump (Experimental)", WIDGET_CVAR_CHECKBOX)
-        .CVar(CVAR_ENHANCEMENT("ManualJump"))
-        .Options(CheckboxOptions().Tooltip("Experimental: enable grounded jumps with your Jump binding. Disabled by "
-                                          "default and during race lockout. Configure the button in Manual Jump Bindings."));
-    AddWidget(path, "Manual Jump Bindings", WIDGET_BUTTON)
-        .Callback([](WidgetInfo& info) {
-            auto window = std::dynamic_pointer_cast<SohInputEditorWindow>(
-                Ship::Context::GetRawInstance()->GetWindow()->GetGui()->GetGuiWindow("Configure Controller"));
-            if (window != nullptr) {
-                window->OpenManualJumpMenu();
-            }
-        })
-        .Options(ButtonOptions().Size(Sizes::Inline));
     AddWidget(path, "Clear Devices", WIDGET_BUTTON)
         .Callback([](WidgetInfo& info) {
             SohGui::mModalWindow->RegisterPopup(
@@ -797,6 +785,12 @@ void SohMenu::AddMenuSettings() {
         .WindowName("Configure Controller")
         .HideInSearch(true)
         .Options(WindowButtonOptions().Tooltip("Enables the separate Bindings Window."));
+
+    path.sidebarName = "Controller HUD";
+    path.column = SECTION_COLUMN_1;
+    AddSidebarEntry("Settings", path.sidebarName, 1);
+    AddWidget(path, "Controller HUD Settings", WIDGET_CUSTOM)
+        .CustomFunction([](WidgetInfo&) { DrawControllerHudOptions(); });
 
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
     // Touch Controls

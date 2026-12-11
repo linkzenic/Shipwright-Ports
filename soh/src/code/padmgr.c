@@ -4,6 +4,7 @@
 
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/Enhancements/controls/TouchHud.h"
+#include "soh/Enhancements/controls/ControllerHud.h"
 #include "soh/Enhancements/controls/Mouse.h"
 #include "soh/OTRGlobals.h"
 #include "soh/ResourceManagerHelpers.h"
@@ -230,6 +231,7 @@ void PadMgr_ProcessInputs(PadMgr* padMgr) {
                 input->cur = *padnow1;
 
                 if (i == 0) {
+                    input->cur.button = ControllerHud_MapButtons(input->cur.button);
                     input->cur.button |= TouchHud_Buttons();
                     TouchHud_Stick(&input->cur.stick_x, &input->cur.stick_y);
                     input->cur.button |= TouchHud_RightStick(&input->cur.right_stick_x, &input->cur.right_stick_y);
