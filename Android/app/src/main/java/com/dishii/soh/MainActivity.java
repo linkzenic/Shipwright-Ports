@@ -1005,7 +1005,7 @@ public class MainActivity extends SDLActivity{
     }
     public void editIntegratedTouchFromNative() {
         runOnUiThread(() -> {
-            if (preferences.getInt("integratedTouchMode", 0) == 0 ||
+            if (preferences.getInt("integratedTouchMode", 3) == 0 ||
                     preferences.getBoolean(PREF_TOUCH_CONTROLS_DISABLED, false)) {
                 Toast.makeText(this, "Select an integrated touch preset and enable touch controls first.", Toast.LENGTH_LONG).show();
             } else if (integratedTouchView != null) integratedTouchView.startEditing();
@@ -1256,7 +1256,7 @@ public class MainActivity extends SDLActivity{
             leftJoystick.getBackground().mutate().setAlpha(
                     transparentSticks || preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true) ? 0 : 255);
         }
-        int integratedMode = preferences.getInt("integratedTouchMode", 0);
+        int integratedMode = preferences.getInt("integratedTouchMode", 3);
         if (integratedTouchView != null) {
             integratedTouchView.configure(integratedMode, !touchControlsDisabled,
                     preferences.getBoolean(PREF_TOUCH_LEFT_STICK_FLOATING, true),

@@ -15,6 +15,8 @@ int main() {
     assert(DefaultAction(2,14) == Navi && DefaultAction(2,15) == ToggleMap);
     assert(DefaultAction(1,15) == ToggleMap && DefaultAction(1,14) == Disabled);
     assert(DefaultAction(3,15) == ToggleMap);
+    assert(DefaultAction(3,2) == ItemDown && DefaultAction(3,3) == ItemLeft);
+    assert(DefaultAction(3,4) == Shield && DefaultAction(3,8) == ItemRight);
     assert(DefaultAction(2,2) == ItemLeft && DefaultAction(2,3) == ItemDown && DefaultAction(2,4) == ItemRight);
     for (int style=1; style<=3; ++style) {
         std::set<int> actions;

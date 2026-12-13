@@ -5,6 +5,8 @@
 #include "soh/cvar_prefixes.h"
 
 namespace TouchHud {
+// Only used when no layout preference has been saved.
+constexpr int DefaultStyle = 3;
 // Kept in sync with Android's TouchBindings. These are game actions, not SDL
 // controller bindings; changing them must never edit ControlDeck mappings.
 enum Action { Disabled, ActionA, SwordB, Target, Shield, Navi, ItemLeft, ItemDown,
@@ -29,6 +31,13 @@ inline constexpr std::array<int, BindingCount> DefaultActions = {
     DpadUp, DpadDown, DpadLeft, DpadRight, Pause, Disabled, Disabled
 };
 inline int DefaultAction(int style, int index) {
+    if (style == 3) {
+        // Match PR/WW: X=C-down, Y=C-left, R=C-right, ZR=shield.
+        if (index == 2) return ItemDown;
+        if (index == 3) return ItemLeft;
+        if (index == 4) return Shield;
+        if (index == 8) return ItemRight;
+    }
     if ((style == 1 || style == 3) && index == 15) return ToggleMap;
     if (style == 2) {
         if (index == 5 || index == 7) return Disabled;

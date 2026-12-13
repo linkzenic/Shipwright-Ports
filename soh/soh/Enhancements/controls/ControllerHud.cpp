@@ -2,12 +2,14 @@
 #include "ControllerHudLayout.h"
 #include "ControllerHudBindings.h"
 #include "TouchHud.h"
+#include "TouchHudBindings.h"
 #include "soh/cvar_prefixes.h"
 #include "soh/frame_interpolation.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <ship/Context.h>
 #include <ship/controller/controldeck/ControlDeck.h>
 #include <ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.h>
+#include <ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h>
 #include <ship/resource/File.h>
 #include <ship/resource/ResourceManager.h>
 #include <ship/resource/archive/ArchiveManager.h>
@@ -62,6 +64,16 @@ static int SelectedStyle() {
 #endif
     const int style = CVarGetInteger(kStyle, ControllerHud::Original);
     return style >= ControllerHud::Original && style <= ControllerHud::WindWaker ? style : ControllerHud::Original;
+}
+
+// Modern replaces HUD artwork while retaining the selected theme's item slots.
+// N64 and GameCube keep their independent control layouts.
+static int ItemStyle() {
+    if (TouchHud_IsActive() && CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 3) {
+        const int style = CVarGetInteger(kStyle, ControllerHud::Original);
+        return style >= ControllerHud::Original && style <= ControllerHud::WindWaker ? style : ControllerHud::Original;
+    }
+    return SelectedStyle();
 }
 
 static int VisualStyle() {
@@ -387,7 +399,7 @@ extern "C" int ControllerHud_DpadEquipsEnabled() {
 }
 
 extern "C" int ControllerHud_RestorationUtilities() {
-    return SelectedStyle() == ControllerHud::Restoration;
+    return ItemStyle() == ControllerHud::Restoration;
 }
 
 extern "C" int ControllerHud_CompactMagicBar() {
@@ -395,7 +407,7 @@ extern "C" int ControllerHud_CompactMagicBar() {
 }
 
 extern "C" int ControllerHud_ItemHidden(int slot) {
-    if (VisualStyle() == ControllerHud::Original)
+    if (ItemStyle() == ControllerHud::Original)
         return 0;
     if (ControllerHud_OcarinaSlot() < 0 || slot < 0 || slot > 7 || slot == ControllerHud_OcarinaSlot())
         return 0;
@@ -404,7 +416,7 @@ extern "C" int ControllerHud_ItemHidden(int slot) {
 }
 
 extern "C" int ControllerHud_OcarinaSlot() {
-    return ControllerHud::OcarinaSlot(SelectedStyle());
+    return ControllerHud::OcarinaSlot(ItemStyle());
 }
 
 extern "C" int ControllerHud_MirrorItem(int slot) {
@@ -412,13 +424,13 @@ extern "C" int ControllerHud_MirrorItem(int slot) {
 }
 
 extern "C" uint16_t ControllerHud_AssignableDpadButtons() {
-    if (SelectedStyle() == ControllerHud::WindWaker)
+    if (ItemStyle() == ControllerHud::WindWaker)
         return BTN_DDOWN | BTN_DLEFT;
     return ControllerHud_RestorationUtilities() ? BTN_DUP | BTN_DDOWN : BTN_DUP | BTN_DDOWN | BTN_DLEFT | BTN_DRIGHT;
 }
 
 extern "C" uint8_t ControllerHud_EffectiveItem(int slot, uint8_t original, int forUse) {
-    if (!forUse && VisualStyle() == ControllerHud::Original)
+    if (!forUse && ItemStyle() == ControllerHud::Original)
         return original;
     if (ControllerHud_OcarinaSlot() < 0)
         return original;
@@ -688,27 +700,26 @@ extern "C" int ControllerHud_DrawAmmo(PlayState* play, int slot, void* tens, voi
     return 1;
 }
 
+static bool MatchHudBindings() {
+    return CVarGetInteger(kPreset, 0) != 0;
+}
+
 extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
-    const int style = SelectedStyle();
-    if (style == ControllerHud::Original || !sArtworkReady[style]) {
+    const int style = ItemStyle();
+    if (style == ControllerHud::Original || (!TouchHud_IsActive() && !sArtworkReady[style])) {
         sNaviRequest = false;
         sNaviRightHeld = false;
         return buttons;
     }
-    if (CVarGetInteger(kPreset, 0) && CVarGetInteger("gSimulatedInputLag", 0) == 0) {
+    if (MatchHudBindings() && CVarGetInteger("gSimulatedInputLag", 0) == 0) {
         const auto deck = Ship::Context::GetRawInstance()->GetControlDeck();
         auto gamepads = deck->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(0);
-        for (auto it = gamepads.begin(); it != gamepads.end();) {
-            if (SDL_GameControllerGetType(it->second) == SDL_CONTROLLER_TYPE_VIRTUAL)
-                it = gamepads.erase(it);
-            else
-                ++it;
-        }
+        const bool swapped = CVarGetInteger(style == ControllerHud::WindWaker ? kWindLabels : kLabels, 0) == 1;
         const std::pair<SDL_GameControllerButton, uint32_t> bindings[] = {
-            { SDL_CONTROLLER_BUTTON_A, BTN_A },
-            { SDL_CONTROLLER_BUTTON_B, BTN_B },
-            { SDL_CONTROLLER_BUTTON_X, BTN_CDOWN },
-            { SDL_CONTROLLER_BUTTON_Y, BTN_CLEFT },
+            { SDL_CONTROLLER_BUTTON_A, swapped ? BTN_B : BTN_A },
+            { SDL_CONTROLLER_BUTTON_B, swapped ? BTN_A : BTN_B },
+            { SDL_CONTROLLER_BUTTON_X, swapped ? BTN_CLEFT : BTN_CDOWN },
+            { SDL_CONTROLLER_BUTTON_Y, swapped ? BTN_CDOWN : BTN_CLEFT },
             { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, BTN_L },
             { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, ControllerHud::Shoulder(true, false) },
             { SDL_CONTROLLER_BUTTON_START, BTN_START },
@@ -717,26 +728,29 @@ extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
             { SDL_CONTROLLER_BUTTON_DPAD_LEFT, BTN_DLEFT },
             { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, BTN_DRIGHT }
         };
-        bool supported = !gamepads.empty();
-        for (const auto& [id, pad] : gamepads) {
-            supported &= SDL_GameControllerGetType(pad) != SDL_CONTROLLER_TYPE_VIRTUAL &&
-                         SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) &&
-                         SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) &&
-                         (SDL_GameControllerHasButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK) ||
-                          SDL_GameControllerHasButton(pad, SDL_CONTROLLER_BUTTON_BACK)) &&
-                         std::all_of(std::begin(bindings), std::end(bindings), [pad](const auto& entry) {
-                             return SDL_GameControllerHasButton(pad, entry.first);
-                         });
+        auto presetGamepads = gamepads;
+        for (auto it = presetGamepads.begin(); it != presetGamepads.end();) {
+            auto* pad = it->second;
+            const bool supported = SDL_GameControllerGetType(pad) != SDL_CONTROLLER_TYPE_VIRTUAL &&
+                SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) &&
+                SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) &&
+                (SDL_GameControllerHasButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK) ||
+                 SDL_GameControllerHasButton(pad, SDL_CONTROLLER_BUTTON_BACK)) &&
+                std::all_of(std::begin(bindings), std::end(bindings), [pad](const auto& entry) {
+                    return SDL_GameControllerHasButton(pad, entry.first);
+                });
+            if (supported) ++it;
+            else it = presetGamepads.erase(it);
         }
-        if (supported) {
+        if (!presetGamepads.empty()) {
             static size_t reportedCount = 0;
-            if (reportedCount != gamepads.size()) {
-                reportedCount = gamepads.size();
-                SPDLOG_INFO("Controller HUD preset applied to {} physical controller(s)", gamepads.size());
+            if (reportedCount != presetGamepads.size()) {
+                reportedCount = presetGamepads.size();
+                SPDLOG_INFO("Controller HUD preset applied to {} physical controller(s)", presetGamepads.size());
             }
             uint32_t mapped = ControllerHud::PreserveCustomButtons(buttons);
             if (!deck->GamepadGameInputBlocked()) {
-                for (const auto& [id, pad] : gamepads) {
+                for (const auto& [id, pad] : presetGamepads) {
                     for (const auto& [physical, logical] : bindings)
                         if (SDL_GameControllerGetButton(pad, physical))
                             mapped |= logical;
@@ -754,8 +768,18 @@ extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
             for (const auto& [mask, button] : deck->GetControllerByPort(0)->GetAllButtons()) {
                 for (const auto& [id, mapping] : button->GetAllButtonMappings()) {
                     const auto axis = std::dynamic_pointer_cast<Ship::SDLAxisDirectionToButtonMapping>(mapping);
-                    if (mapping->GetPhysicalDeviceType() != Ship::SDLGamepad || (axis && axis->AxisIsStick()))
+                    const auto digital = std::dynamic_pointer_cast<Ship::SDLButtonToButtonMapping>(mapping);
+                    if (mapping->GetPhysicalDeviceType() != Ship::SDLGamepad ||
+                        (axis && axis->AxisIsStick()) || ControllerHud::PreserveCustomButtons(mask)) {
                         mapping->UpdatePad(mapped);
+                    } else {
+                        // Keep saved mappings only for devices that are not using the preset.
+                        for (const auto& [instanceId, pad] : gamepads) {
+                            if (presetGamepads.find(instanceId) != presetGamepads.end()) continue;
+                            if (digital) digital->UpdatePadForDevice(mapped, pad);
+                            else if (axis) axis->UpdatePadForDevice(mapped, pad);
+                        }
+                    }
                 }
             }
             buttons = mapped;
@@ -809,8 +833,8 @@ void DrawControllerHudOptions() {
             }
         }
     }
-    bool preset = CVarGetInteger(kPreset, 0);
-    if (ImGui::Checkbox("Use preset controller bindings", &preset)) {
+    bool preset = MatchHudBindings();
+    if (ImGui::Checkbox("Match controller buttons to HUD", &preset)) {
         CVarSetInteger(kPreset, preset);
         Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
     }
@@ -819,7 +843,7 @@ void DrawControllerHudOptions() {
             ImGui::TextWrapped("Preset bindings are inactive while simulated input lag is enabled.");
         ImGui::TextWrapped("X/Y: items; ZL: target; right-stick click: C-up/Look/Navi. "
                            "Saved stick, gyro, modifier, and manual-jump bindings remain active. "
-                           "Remotes and partial controllers retain their saved mappings.");
+                           "Each compatible controller uses the HUD bindings. Remotes and partial controllers keep their saved mappings.");
         ImGui::TextWrapped("R: third item; ZR: shield.");
     }
     if (style == ControllerHud::Restoration) {
@@ -829,8 +853,10 @@ void DrawControllerHudOptions() {
         ImGui::TextWrapped("D-pad up: ocarina. Right: Navi / Look / C-up note. Left/down: assignable items. "
                            "Saved up/right items return with the Original HUD. Pause navigation is unchanged.");
     }
-    ImGui::TextWrapped("Turn preset bindings off to use your saved controller mappings unchanged. "
-                       "Button labels are cosmetic and do not change assignments.");
+    if (!preset)
+        ImGui::TextWrapped("Saved controller mappings are active. HUD letters may differ from the buttons in your input settings.");
+    if (CVarGetInteger(style == ControllerHud::WindWaker ? kWindLabels : kLabels, 0) == 2)
+        ImGui::TextWrapped("Custom button labels are display-only; configure custom assignments in Controller Settings.");
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
 #ifdef __ANDROID__
     ImGui::TextWrapped(

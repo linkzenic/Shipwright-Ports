@@ -98,14 +98,14 @@ extern "C" void TouchHud_SetStick(int x, int y) {
     stickX = std::clamp(x, -85, 85); stickY = std::clamp(y, -85, 85);
 }
 extern "C" int TouchHud_SetRightStick(int x, int y) {
-    int style = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0);
+    int style = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle);
     if (style != 1 && style != 2) { rightX = rightY = 0; return 0; }
     rightX = std::clamp(x, -85, 85); rightY = std::clamp(y, -85, 85);
     return 1;
 }
 extern "C" uint32_t TouchHud_RightStick(int8_t* x, int8_t* y) {
     if (!TouchHud_IsActive()) return 0;
-    int style = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0);
+    int style = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle);
     if (style != 1 && style != 2) return 0;
     const auto result = TouchHud::RouteRightStick(style, (state.load() & 128) != 0,
         CVarGetInteger(CVAR_SETTING("CustomOcarina.RightStick"), 0),

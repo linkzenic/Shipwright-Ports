@@ -136,7 +136,7 @@ static void SetMobileIntegratedTouch() {
     jclass type = env->GetObjectClass(activity);
     jmethodID method = env->GetMethodID(type, "setIntegratedTouchFromNative", "(IFFZZ)V");
     if (method) env->CallVoidMethod(activity, method,
-        std::clamp(CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0), 0, 3),
+        std::clamp(CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle), 0, 3),
         CVarGetFloat(CVAR_SETTING("TouchControls.Scale"), 1),
         CVarGetFloat(CVAR_SETTING("TouchControls.Opacity"), .55f),
         static_cast<jboolean>(CVarGetInteger(CVAR_SETTING("TouchControls.TransparentSticks"), 0) != 0),
@@ -144,7 +144,7 @@ static void SetMobileIntegratedTouch() {
     if (env->ExceptionCheck()) env->ExceptionClear();
     env->DeleteLocalRef(type); env->DeleteLocalRef(activity);
 #else
-    SOHiOS_ConfigureIntegratedTouch(CVarGetInteger(CVAR_SETTING("TouchControls.Style"),0),
+    SOHiOS_ConfigureIntegratedTouch(CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle),
         CVarGetFloat(CVAR_SETTING("TouchControls.Scale"),1),CVarGetFloat(CVAR_SETTING("TouchControls.Opacity"),.55f),
         CVarGetInteger(CVAR_SETTING("TouchControls.FloatingLeftStick"),1),
         CVarGetInteger(CVAR_SETTING("TouchControls.FloatingRightStick"),1),
@@ -801,24 +801,24 @@ void SohMenu::AddMenuSettings() {
         .CVar(CVAR_SETTING("TouchControls.Style"))
         .RaceDisable(false)
         .Callback([](WidgetInfo&) { SetMobileIntegratedTouch(); })
-        .Options(ComboboxOptions().DefaultIndex(0).ComboMap(touchStyleMap).Tooltip(
+        .Options(ComboboxOptions().DefaultIndex(TouchHud::DefaultStyle).ComboMap(touchStyleMap).Tooltip(
             "Classic preserves the existing controls and HUD. Integrated presets place live item icons on the touch buttons."));
     AddWidget(path, "Edit Integrated Touch Layout", WIDGET_BUTTON)
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) == 0; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
         .RaceDisable(false).Callback([](WidgetInfo&) { EditMobileIntegratedTouch(); });
     AddWidget(path, "Size", WIDGET_CVAR_SLIDER_FLOAT)
         .CVar(CVAR_SETTING("TouchControls.Scale"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) == 0; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
         .RaceDisable(false).Callback([](WidgetInfo&) { SetMobileIntegratedTouch(); })
         .Options(FloatSliderOptions().Min(.75f).Max(1.5f).DefaultValue(1).IsPercentage());
     AddWidget(path, "Opacity", WIDGET_CVAR_SLIDER_FLOAT)
         .CVar(CVAR_SETTING("TouchControls.Opacity"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) == 0; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
         .RaceDisable(false).Callback([](WidgetInfo&) { SetMobileIntegratedTouch(); })
         .Options(FloatSliderOptions().Min(.15f).Max(1).DefaultValue(.55f).IsPercentage());
     AddWidget(path, "Touch Face Buttons", WIDGET_CVAR_COMBOBOX)
         .CVar(CVAR_SETTING("TouchControls.FaceButtonLayout"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) != 0; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != 0; })
         .RaceDisable(false)
         .Callback([](WidgetInfo& info) {
             SetMobileTouchFaceButtonLayout(
@@ -874,18 +874,18 @@ void SohMenu::AddMenuSettings() {
 
     path.column = SECTION_COLUMN_2;
     AddWidget(path, "Touch Button Assignments", WIDGET_SEPARATOR_TEXT)
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) == 0; });
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; });
     static const std::map<int32_t,const char*> touchCStickModes = {{0,"C-buttons"},{1,"Camera"}};
     AddWidget(path,"C-stick Mode",WIDGET_CVAR_COMBOBOX)
         .CVar(CVAR_SETTING("TouchControls.GameCubeStickCamera"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"),0) != 2; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != 2; })
         .Callback([](WidgetInfo&) { SetMobileIntegratedTouch(); })
         .Options(ComboboxOptions().DefaultIndex(0).ComboMap(touchCStickModes).Tooltip(
             "C-buttons or camera, never both. Camera requires Free Camera in Controls. "
             "During ocarina play, follows Right Stick Ocarina Playback."));
     AddWidget(path, "Enable Manual Jump (Experimental)", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_ENHANCEMENT("ManualJump"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) == 0; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
         .Callback([](WidgetInfo&) { SetMobileIntegratedTouch(); })
         .Options(CheckboxOptions().Tooltip(
             "The existing Manual Jump enhancement. Enables grounded jumps and disables automatic ledge jumps. "
@@ -898,7 +898,7 @@ void SohMenu::AddMenuSettings() {
     for (int style=1; style<=3; ++style) {
         AddWidget(path,"Jump Button##TouchJump"+std::to_string(style),WIDGET_CVAR_COMBOBOX)
             .CVar(TouchHud::JumpCvar(style))
-            .PreFunc([style](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"),0) != style; })
+            .PreFunc([style](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != style; })
             .RaceDisable(false)
             .Callback([](WidgetInfo&) {
                 SetMobileIntegratedTouch();
@@ -912,14 +912,14 @@ void SohMenu::AddMenuSettings() {
     static const std::map<int32_t,const char*> touchVaultModes = {{0,"Automatic"},{1,"Manual"}};
     AddWidget(path,"Vaulting Mode",WIDGET_CVAR_COMBOBOX)
         .CVar(CVAR_ENHANCEMENT("ManualJumpVaultMode"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"),0) == 0; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
         .Options(ComboboxOptions().DefaultIndex(1).ComboMap(touchVaultModes).Tooltip(
             "The shared Manual Jump gameplay option: Automatic keeps native vaults and short step-ups. "
             "Manual requires Jump while moving into these obstacles, with a 180 ms buffer. "
             "Tall climbs and A-button climbing remain unchanged. Manual Jump must be enabled."));
     AddWidget(path, "Navi Button", WIDGET_CVAR_COMBOBOX)
         .CVar(CVAR_SETTING("TouchControls.GameCubeNaviLocation"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) != 2; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != 2; })
         .RaceDisable(false)
         .Callback([](WidgetInfo&) {
             int location = CVarGetInteger(CVAR_SETTING("TouchControls.GameCubeNaviLocation"), 0);
@@ -949,7 +949,7 @@ void SohMenu::AddMenuSettings() {
         AddWidget(path, std::string(labels[style-1][i]) + "##TouchBinding" + std::to_string(style) + "_" + TouchHud::Keys[i], WIDGET_CVAR_COMBOBOX)
             .CVar(TouchHud::BindingCvar(style, i))
             .PreFunc([style, i](WidgetInfo& info) {
-                info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) != style ||
+                info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != style ||
                     (i == 14 && style != 2) ||
                     (i == 15 && style == 1 && !CVarGetInteger(CVAR_CHEAT("MoonJumpOnL"),0));
                 bool jumpOverride = CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"),0) &&
@@ -976,10 +976,10 @@ void SohMenu::AddMenuSettings() {
                 "check Settings > General > Reset Button Combination before assigning it."));
     }
     AddWidget(path, "Restore Default Assignments", WIDGET_BUTTON)
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0) == 0; })
+        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
         .RaceDisable(false)
         .Callback([](WidgetInfo&) {
-            int style = std::clamp(CVarGetInteger(CVAR_SETTING("TouchControls.Style"), 0), 1, 3);
+            int style = std::clamp(CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle), 1, 3);
             for (int i=0; i<TouchHud::BindingCount; ++i)
                 CVarSetInteger(TouchHud::BindingCvar(style, i), TouchHud::DefaultAction(style, i));
             CVarSetInteger(TouchHud::JumpCvar(style), 0);

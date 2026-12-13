@@ -180,14 +180,32 @@ UIFont* TouchFont(CGFloat size) {
     if(_editing) { [Color(0x080b12,.94) setFill];UIRectFill(self.bounds); }
     if(_config.style==3&&(_shown||_editing)&&(_editing||(!(_state&1)&&!_menuVisible))&&(_editing||_placement.visible("pad"))) {
         auto pad=_layout.find("pad");if(pad) {
-            CGRect b=TouchRect(pad->bounds);float arm=b.size.width/3;
-            UIBezierPath* cross=[UIBezierPath bezierPath];
-            const CGPoint outline[]={{1,0},{2,0},{2,1},{3,1},{3,2},{2,2},{2,3},{1,3},{1,2},{0,2},{0,1},{1,1}};
-            [cross moveToPoint:CGPointMake(b.origin.x+outline[0].x*arm,b.origin.y+outline[0].y*arm)];
-            for(int i=1;i<12;i++)[cross addLineToPoint:CGPointMake(b.origin.x+outline[i].x*arm,b.origin.y+outline[i].y*arm)];
-            [cross closePath];cross.lineJoinStyle=kCGLineJoinRound;
-            [Color(0x626b78,_editing?(_placement.visible("pad")?.7:.2):_config.opacity*.7) setFill];[cross fill];
-            [Color(0x626b78,_config.opacity) setStroke];cross.lineWidth=1.5*u;[cross stroke];
+            CGRect b=TouchRect(pad->bounds);
+            // Match Android's modern_touch_cross vector, including rounded inner corners.
+            const CGPoint outline[]={{75.57,0},{146.21,0},{146.21,75.57},{221.78,75.57},
+                {221.78,146.21},{146.21,146.21},{146.21,221.78},{75.57,221.78},
+                {75.57,146.21},{0,146.21},{0,75.57},{75.57,75.57}};
+            CGMutablePathRef shape=CGPathCreateMutable();
+            CGPathMoveToPoint(shape,nullptr,75.57,37.785);
+            for(int i=0;i<12;i++) {
+                CGPoint corner=outline[i],next=outline[(i+1)%12];
+                CGPathAddArcToPoint(shape,nullptr,corner.x,corner.y,next.x,next.y,i%3==2?5.41:11.5);
+            }
+            CGPathCloseSubpath(shape);
+            CGAffineTransform transform=CGAffineTransformMake(b.size.width/221.78,0,0,b.size.height/221.78,b.origin.x,b.origin.y);
+            UIBezierPath* cross=[UIBezierPath bezierPathWithCGPath:shape];CGPathRelease(shape);
+            [cross applyTransform:transform];
+            CGContextSaveGState(context);
+            if(!_editing) for(const auto& direction:_layout.controls)
+                if(TouchHud::DpadDirection(direction.key)&&!_placement.visible(direction.key)) {
+                    UIBezierPath* clip=[UIBezierPath bezierPathWithRect:self.bounds];
+                    [clip appendPath:[UIBezierPath bezierPathWithRect:TouchRect(direction.bounds)]];
+                    clip.usesEvenOddFillRule=YES;[clip addClip];
+                }
+            CGFloat alpha=_editing?(_placement.visible("pad")?.75:.25):_config.opacity;
+            [Color(0xffffff,std::min(1.0,alpha*(37.0/255.0)/.28)) setStroke];
+            cross.lineWidth=2.5*b.size.width/221.78;[cross stroke];
+            CGContextRestoreGState(context);
         }
     }
     for(auto& c:_layout.controls) {

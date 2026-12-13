@@ -1,0 +1,104 @@
+diff --git a/include/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.h b/include/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.h
+index 51db5a94..390deabe 100644
+--- a/include/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.h
++++ b/include/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.h
+@@ -27,6 +27,9 @@ class SDLAxisDirectionToButtonMapping final : public ControllerButtonMapping, pu
+      */
+     void UpdatePad(CONTROLLERBUTTONS_T& padButtons) override;
+ 
++    // Evaluate this mapping for one controller when other devices use a HUD preset.
++    void UpdatePadForDevice(CONTROLLERBUTTONS_T& padButtons, SDL_GameController* gamepad);
++
+     /** @brief Returns the mapping type identifier. */
+     int8_t GetMappingType() override;
+ 
+diff --git a/include/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h b/include/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h
+index 4d3f462e..9998ac60 100644
+--- a/include/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h
++++ b/include/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h
+@@ -25,6 +25,9 @@ class SDLButtonToButtonMapping final : public SDLButtonToAnyMapping, public Cont
+      */
+     void UpdatePad(CONTROLLERBUTTONS_T& padButtons) override;
+ 
++    // Evaluate this mapping for one controller when other devices use a HUD preset.
++    void UpdatePadForDevice(CONTROLLERBUTTONS_T& padButtons, SDL_GameController* gamepad);
++
+     /** @brief Returns the mapping type identifier. */
+     int8_t GetMappingType() override;
+ 
+diff --git a/src/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.cpp b/src/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.cpp
+index 9671d3bf..5c6f6023 100644
+--- a/src/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.cpp
++++ b/src/ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.cpp
+@@ -15,6 +15,14 @@ SDLAxisDirectionToButtonMapping::SDLAxisDirectionToButtonMapping(uint8_t portInd
+ }
+ 
+ void SDLAxisDirectionToButtonMapping::UpdatePad(CONTROLLERBUTTONS_T& padButtons) {
++    if (Context::GetRawInstance()->GetControlDeck()->GamepadGameInputBlocked()) return;
++    for (const auto& [instanceId, gamepad] : Context::GetRawInstance()->GetControlDeck()
++             ->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(mPortIndex)) {
++        UpdatePadForDevice(padButtons, gamepad);
++    }
++}
++
++void SDLAxisDirectionToButtonMapping::UpdatePadForDevice(CONTROLLERBUTTONS_T& padButtons, SDL_GameController* gamepad) {
+     if (Context::GetRawInstance()->GetControlDeck()->GamepadGameInputBlocked()) {
+         return;
+     }
+@@ -32,17 +40,12 @@ void SDLAxisDirectionToButtonMapping::UpdatePad(CONTROLLERBUTTONS_T& padButtons)
+                                       ->GetTriggerAxisThresholdPercentage();
+     }
+ 
+-    for (const auto& [instanceId, gamepad] : Context::GetRawInstance()
+-                                                 ->GetControlDeck()
+-                                                 ->GetConnectedPhysicalDeviceManager()
+-                                                 ->GetConnectedSDLGamepadsForPort(mPortIndex)) {
+-        const auto axisValue = SDL_GameControllerGetAxis(gamepad, mControllerAxis);
++    const auto axisValue = SDL_GameControllerGetAxis(gamepad, mControllerAxis);
+ 
+-        auto axisMinValue = SDL_JOYSTICK_AXIS_MAX * (axisThresholdPercentage / 100.0f);
+-        if ((mAxisDirection == POSITIVE && axisValue > axisMinValue) ||
+-            (mAxisDirection == NEGATIVE && axisValue < -axisMinValue)) {
+-            padButtons |= mBitmask;
+-        }
++    auto axisMinValue = SDL_JOYSTICK_AXIS_MAX * (axisThresholdPercentage / 100.0f);
++    if ((mAxisDirection == POSITIVE && axisValue > axisMinValue) ||
++        (mAxisDirection == NEGATIVE && axisValue < -axisMinValue)) {
++        padButtons |= mBitmask;
+     }
+ }
+ 
+diff --git a/src/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.cpp b/src/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.cpp
+index 4f669a72..94958366 100644
+--- a/src/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.cpp
++++ b/src/ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.cpp
+@@ -14,18 +14,21 @@ SDLButtonToButtonMapping::SDLButtonToButtonMapping(uint8_t portIndex, CONTROLLER
+ }
+ 
+ void SDLButtonToButtonMapping::UpdatePad(CONTROLLERBUTTONS_T& padButtons) {
++    if (Context::GetRawInstance()->GetControlDeck()->GamepadGameInputBlocked()) return;
++    for (const auto& [instanceId, gamepad] : Context::GetRawInstance()->GetControlDeck()
++             ->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(mPortIndex)) {
++        UpdatePadForDevice(padButtons, gamepad);
++    }
++}
++
++void SDLButtonToButtonMapping::UpdatePadForDevice(CONTROLLERBUTTONS_T& padButtons, SDL_GameController* gamepad) {
+     if (Context::GetRawInstance()->GetControlDeck()->GamepadGameInputBlocked()) {
+         return;
+     }
+ 
+-    for (const auto& [instanceId, gamepad] : Context::GetRawInstance()
+-                                                 ->GetControlDeck()
+-                                                 ->GetConnectedPhysicalDeviceManager()
+-                                                 ->GetConnectedSDLGamepadsForPort(mPortIndex)) {
+-        if (SDL_GameControllerGetButton(gamepad, mControllerButton)) {
+-            padButtons |= mBitmask;
+-            return;
+-        }
++    if (SDL_GameControllerGetButton(gamepad, mControllerButton)) {
++        padButtons |= mBitmask;
++        return;
+     }
+ }
+ 
