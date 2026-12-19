@@ -32,11 +32,13 @@ static std::string SourceKey(uint8_t port) {
 #endif
 }
 bool UsesController(uint8_t port) {
-#ifdef __ANDROID__
-    return CVarGetInteger(SourceKey(port).c_str(), 0) != 0;
+#ifdef __TVOS__
+    constexpr int defaultSource = 1; // Apple TV reads motion from a controller.
 #else
-    return CVarGetInteger(SourceKey(port).c_str(), 1) != 0;
+    constexpr int defaultSource = 0; // Handhelds use their built-in gyro.
 #endif
+    const auto selected = CVarGetString((Key(port) + ".SelectedController").c_str(), "");
+    return CVarGetInteger(SourceKey(port).c_str(), selected[0] ? 1 : defaultSource) != 0;
 }
 #if defined(__IOS__) && !defined(__TVOS__)
 static SDL_Sensor* BuiltinSensor() {
@@ -135,19 +137,23 @@ std::vector<Source> Sources() {
     });
     return result;
 }
+static const Source* DefaultSource(uint8_t port, const std::vector<Source>& sources) {
+    auto manager = Ship::Context::GetRawInstance()->GetControlDeck()->GetConnectedPhysicalDeviceManager();
+    std::vector<int> assigned;
+    int preferred = -1;
+    for (const auto& [id, pad] : manager->GetConnectedSDLGamepadsForPort(port)) {
+        assigned.push_back(id);
+        if (SDL_GameControllerGetPlayerIndex(pad) == port && (preferred < 0 || id < preferred)) preferred = id;
+    }
+    return ResolveDefault(sources, assigned, preferred);
+}
 static bool Raw(uint8_t port, float data[3]) {
     const std::string key = CVarGetString((Key(port) + ".SelectedController").c_str(), "");
     const auto sources = Sources();
-    const auto* selected = Resolve(sources, key, selectedInstances.at(port),
-                                   CVarGetInteger((Key(port) + ".AmbiguousController").c_str(), 0));
-    if (!selected)
-        return false;
-    if (key.empty()) {
-        CVarSetString((Key(port) + ".SelectedController").c_str(), selected->key.c_str());
-        CVarSetString((Key(port) + ".SelectedControllerName").c_str(), selected->name.c_str());
-        selectedInstances.at(port) = selected->instance;
-        Save();
-    }
+    const auto* selected = key.empty() ? DefaultSource(port, sources) :
+        Resolve(sources, key, selectedInstances.at(port),
+                CVarGetInteger((Key(port) + ".AmbiguousController").c_str(), 0));
+    if (!selected) return false;
     auto* pad = SDL_GameControllerFromInstanceID(selected->instance);
     if (pad && SDL_GameControllerHasSensor(pad, SDL_SENSOR_GYRO) &&
         SDL_GameControllerSetSensorEnabled(pad, SDL_SENSOR_GYRO, SDL_TRUE) == 0 &&
@@ -231,29 +237,25 @@ void Ensure(uint8_t port) {
     if (!deck || !deck->GetControllerByPort(port))
         return;
     auto gyro = deck->GetControllerByPort(port)->GetGyro();
+    if (!gyro->GetGyroMapping() && Enabled(port)) {
+        const auto sources = Sources();
+        if ((UsesController(port) && DefaultSource(port, sources)) || (!UsesController(port) && BuiltinAvailable())) {
+            auto initial = std::make_shared<Ship::SDLGyroMapping>(port, 1.0f, 0.0f, 0.0f, 0.0f);
+            gyro->SetGyroMapping(initial);
+            initial->SaveToConfig();
+            gyro->SaveGyroMappingIdToConfig();
+        }
+    }
     auto original = std::dynamic_pointer_cast<Ship::SDLGyroMapping>(gyro->GetGyroMapping());
     if (original) {
 #if defined(__IOS__) || defined(__TVOS__)
         const auto key = Key(port);
-        if (UsesController(port) && std::string(CVarGetString((key + ".SelectedController").c_str(), "")).empty()) {
-            const auto sources = Sources();
-            for (const auto& [id, pad] :
-                 deck->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(port)) {
-                const auto found = std::find_if(sources.begin(), sources.end(),
-                                                [&](const Source& source) { return source.instance == id; });
-                if (found == sources.end())
-                    continue;
-                Select(port, &*found);
-                const auto oldKey =
-                    std::string(CVAR_PREFIX_CONTROLLERS ".GyroMappings.") + original->GetGyroMappingId();
-                CVarSetFloat((key + ".ControllerNeutralPitch").c_str(),
-                             CVarGetFloat((oldKey + ".NeutralPitch").c_str(), 0));
-                CVarSetFloat((key + ".ControllerNeutralYaw").c_str(),
-                             CVarGetFloat((oldKey + ".NeutralYaw").c_str(), 0));
-                Save();
-                break;
-            }
-        }
+        const auto oldKey = std::string(CVAR_PREFIX_CONTROLLERS ".GyroMappings.") + original->GetGyroMappingId();
+        // Preserve calibration without turning an automatic source into a fixed selection.
+        CVarSetFloat((key + ".ControllerNeutralPitch").c_str(),
+                     CVarGetFloat((key + ".ControllerNeutralPitch").c_str(), CVarGetFloat((oldKey + ".NeutralPitch").c_str(), 0)));
+        CVarSetFloat((key + ".ControllerNeutralYaw").c_str(),
+                     CVarGetFloat((key + ".ControllerNeutralYaw").c_str(), CVarGetFloat((oldKey + ".NeutralYaw").c_str(), 0)));
 #endif
         gyro->SetGyroMapping(std::make_shared<Mapping>(port, original));
     }
@@ -276,11 +278,13 @@ std::string SelectedName(uint8_t port) {
         return BuiltinAvailable() ? "Built-in gyro" : "Built-in gyro (unavailable)";
     const std::string selected = CVarGetString((key + ".SelectedController").c_str(), "");
     const auto sources = Sources();
+    if (selected.empty()) {
+        const auto* source = DefaultSource(port, sources);
+        return source ? "Default: " + source->name : "No gyro-capable default controller connected";
+    }
     if (const auto* source = Resolve(sources, selected, selectedInstances.at(port),
                                      CVarGetInteger((key + ".AmbiguousController").c_str(), 0)))
         return source->name;
-    if (selected.empty())
-        return sources.empty() ? "No gyro-capable controller connected" : "Choose a controller";
     return std::string(CVarGetString((key + ".SelectedControllerName").c_str(), "Controller")) + " (unavailable)";
 }
 bool NeedsControllerSelection(uint8_t port) {
@@ -290,6 +294,17 @@ bool NeedsControllerSelection(uint8_t port) {
     return sources.size() > 1 ||
            (!selected.empty() && !Resolve(sources, selected, selectedInstances.at(port),
                                           CVarGetInteger((key + ".AmbiguousController").c_str(), 0)));
+}
+void SelectDefault(uint8_t port) {
+    const auto key = Key(port);
+    CVarSetInteger(SourceKey(port).c_str(), 1);
+    CVarSetString((key + ".SelectedController").c_str(), "");
+    CVarSetString((key + ".SelectedControllerName").c_str(), "");
+    CVarSetInteger((key + ".AmbiguousController").c_str(), 0);
+    selectedInstances.at(port) = -1;
+    CVarSetFloat((key + ".ControllerNeutralPitch").c_str(), 0);
+    CVarSetFloat((key + ".ControllerNeutralYaw").c_str(), 0);
+    Save();
 }
 void Select(uint8_t port, const Source* source) {
     const auto key = Key(port);

@@ -12635,14 +12635,19 @@ s16 func_8084ABD8(PlayState* play, Player* this, s32 arg2, s16 arg3) {
         if (CVarGetInteger(CVAR_SETTING("Controls.RightStickAim"), 0)) {
             temp2 += sControlInput->rel.right_stick_y * 240.0f * invertYAxisMulti * yAxisMulti;
         }
-        if (fabsf(sControlInput->cur.gyro_x) > 0.01f) {
-            temp2 += (-sControlInput->cur.gyro_x) * 750.0f;
-        }
+        // Stick pitch is a target; gyro pitch is a per-frame delta, just like weapon aiming.
+        const f32 gyroPitch = sControlInput->cur.gyro_x;
+        const bool movingGyro = fabsf(gyroPitch) > 0.01f;
         if (CVarGetInteger(CVAR_SETTING("DisableFirstPersonAutoCenterView"), 0)) {
             this->actor.focus.rot.x += temp2 * 0.1f;
             this->actor.focus.rot.x = CLAMP(this->actor.focus.rot.x, -14000, 14000);
-        } else {
+        } else if (temp2 != 0 || !movingGyro) {
+            // Do not pull toward center against active motion with a neutral stick.
             Math_SmoothStepToS(&this->actor.focus.rot.x, temp2, 14, 4000, 30);
+        }
+        if (movingGyro) {
+            const f32 delta = CLAMP(-gyroPitch * 750.0f, -28000.0f, 28000.0f);
+            this->actor.focus.rot.x = CLAMP(this->actor.focus.rot.x + (s32)delta, -14000, 14000);
         }
 
         // X Axis

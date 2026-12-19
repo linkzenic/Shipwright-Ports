@@ -45,7 +45,7 @@ constexpr Rect Plate(int style, int slot) {
         case 2:
             return { cx - size / 2, cy - radius - size / 2, size };
         case 3:
-            return wind ? Rect{ 279, 28, 21 } : Rect{ 286, 23, 17 };
+            return wind ? Rect{ 279, 28, 21 } : Rect{ 284, 22, 21 };
         case 4:
             return wind ? Rect{ 29, 43, 16 } : Rect{ 31, 43, 14 };
         case 5:
@@ -67,7 +67,7 @@ constexpr Rect Item(int style, int slot) {
     auto result = Plate(style, slot);
     if (style == Restoration) {
         if (slot == 3)
-            return { result.x - 1, result.y - 7, 15 };
+            return { result.x + 1, result.y - 6, 15 };
         return result;
     }
     if (slot >= 0 && slot < 4) {

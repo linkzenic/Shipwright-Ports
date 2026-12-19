@@ -29,7 +29,7 @@ final class IntegratedTouchView extends View {
     private final ArrayList<Control> controls = new ArrayList<>();
     private final SparseArray<Control> fingers = new SparseArray<>();
     private final RectF[] editorButtons = {new RectF(), new RectF(), new RectF(), new RectF()};
-    private final float[] anchors = new float[30]; // B, three C items, four D-pad items, Navi/C-up, A action
+    private final float[] anchors = new float[32]; // Ten HUD slots, then the wallet center.
     private TouchLayout placement = new TouchLayout(), saved;
     private int mode, dragPointer = -1, state;
     private int[] bindings;
@@ -239,6 +239,19 @@ final class IntegratedTouchView extends View {
             anchors[c.slot*3+1] = c.bounds.centerY()/getHeight();
             anchors[c.slot*3+2] = Math.min(c.bounds.width(), c.bounds.height())*.76f/getHeight();
             if (c.slot == 8) naviUtilityIcon = c.key.equals("fairy") || c.key.equals("map") || (mode==3&&c.key.equals("cu"));
+        }
+        if (mode > 0 && getWidth() > 0 && getHeight() > 0) {
+            Control map = find("map");
+            float mapRight = map != null ? map.bounds.right / getWidth() : .68f;
+            float diamondBottom = 0;
+            for (Control c : controls) {
+                if (placement.isVisible(c.key) && (c.key.equals("a") || c.key.equals("b") || c.key.equals("cl") ||
+                        c.key.equals("cd") || (mode != 3 && c.key.equals("cr")))) {
+                    diamondBottom = Math.max(diamondBottom, c.bounds.bottom / getHeight());
+                }
+            }
+            anchors[30] = (1f + mapRight) * .5f;
+            anchors[31] = (1f + (diamondBottom > 0 ? diamondBottom : .89f)) * .5f;
         }
         host.setRegularHudVisible(enabled && !shown && !editing);
         host.integratedTouchLayout(anchors, enabled && shown && !editing && !suspended && (state & 1) == 0, naviUtilityIcon);

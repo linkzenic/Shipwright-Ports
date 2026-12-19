@@ -22,6 +22,8 @@ extern "C" {
 #include "macros.h"
 #include "variables.h"
 extern PlayState* gPlayState;
+int16_t OTRGetRectDimensionFromLeftEdge(float value);
+int16_t OTRGetRectDimensionFromRightEdge(float value);
 }
 namespace {
 std::atomic<bool> active{false};
@@ -36,6 +38,7 @@ std::atomic<int> stickX{0}, stickY{0};
 std::atomic<int> rightX{0}, rightY{0};
 std::mutex layoutMutex;
 std::array<TouchHud::Anchor, 10> anchors;
+float walletX = .84f, walletY = .945f;
 void Reset() { held = pending = 0; pendingMap = mapPressed = pendingNavi = naviPressed = false; stickX = stickY = rightX = rightY = 0; }
 bool ManualJumpActive() {
     return CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"), 0) &&
@@ -118,9 +121,11 @@ extern "C" uint32_t TouchHud_RightStick(int8_t* x, int8_t* y) {
 extern "C" void TouchHud_Reset() { Reset(); active = false; }
 extern "C" void TouchHud_SetLayout(const float* values, int count, int visible, int useNaviIcon) {
     if (!visible) { active = false; return; }
-    if (values == nullptr || count != 30) { active = false; return; }
+    if (values == nullptr || count != 32) { active = false; return; }
     std::lock_guard lock(layoutMutex);
     for (int i = 0; i < 10; ++i) anchors[i] = {values[i*3], values[i*3+1], values[i*3+2]};
+    walletX = values[30];
+    walletY = values[31];
     naviUtilityIcon = useNaviIcon;
     active = true;
 }
@@ -152,16 +157,41 @@ extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_integratedTou
 }
 extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_integratedTouchReset(JNIEnv*, jobject) { TouchHud_Reset(); }
 extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_integratedTouchLayout(JNIEnv* env, jobject, jfloatArray values, jboolean visible, jboolean useNaviIcon) {
-    if (!visible || !values || env->GetArrayLength(values) != 30) {
+    if (!visible || !values || env->GetArrayLength(values) != 32) {
         TouchHud_SetLayout(nullptr, 0, false, false);
         return;
     }
-    std::array<float, 30> data;
+    std::array<float, 32> data;
     env->GetFloatArrayRegion(values, 0, data.size(), data.data());
     if (env->ExceptionCheck()) { TouchHud_SetLayout(nullptr, 0, false, false); return; }
     TouchHud_SetLayout(data.data(), data.size(), visible, useNaviIcon);
 }
 #endif
+extern "C" int TouchHud_SwapCorners() {
+    if (!CVarGetInteger(CVAR_SETTING("TouchControls.SwapMinimapAndRupees"), 0) ||
+        TouchHud_RegularHudVisible() || CVarGetInteger(CVAR_SETTING("TouchControls.Disabled"), 0))
+        return false;
+    const bool classic = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0;
+    return classic ? !(state.load() & 1) : TouchHud_IsActive();
+}
+
+extern "C" void TouchHud_WalletOrigin(int16_t* x, int16_t* y) {
+    const bool classic = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0;
+    const int left = OTRGetRectDimensionFromLeftEdge(0);
+    const int width = OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH) - left;
+    std::lock_guard lock(layoutMutex);
+    // Fit the icon and up to three digits between Map and the right edge, below the face buttons.
+    const float cx = classic || walletX <= 0 ? .84f : walletX;
+    const float cy = classic || walletY <= 0 ? .945f : walletY;
+    *x = left + std::clamp(int(cx * width) - 20, 0, std::max(0, width - 40));
+    *y = std::clamp(int(cy * SCREEN_HEIGHT) - 8, 16, SCREEN_HEIGHT - 18);
+}
+
+extern "C" int16_t TouchHud_MinimapShift(int16_t originalX) {
+    // Translate every layer by the same distance, including mirrored marks and compass arrows.
+    return OTRGetRectDimensionFromLeftEdge(12) - OTRGetRectDimensionFromRightEdge(originalX);
+}
+
 extern "C" int TouchHud_NaviUtilityIcon() { return TouchHud_IsActive() && naviUtilityIcon; }
 extern "C" int TouchHud_RegularHudVisible() {
     return regularHudVisible;
@@ -204,6 +234,9 @@ extern "C" void TouchHud_SetStick(int, int) { }
 extern "C" void TouchHud_Reset() { }
 extern "C" void TouchHud_SetLayout(const float*, int, int, int) { }
 extern "C" int TouchHud_IsActive() { return 0; }
+extern "C" int TouchHud_SwapCorners() { return 0; }
+extern "C" void TouchHud_WalletOrigin(int16_t*, int16_t*) {}
+extern "C" int16_t TouchHud_MinimapShift(int16_t) { return 0; }
 extern "C" int TouchHud_RegularHudVisible() { return 0; }
 extern "C" void TouchHud_SetRegularHudVisible(int) { }
 extern "C" void TouchHud_MarkContent(int) { }

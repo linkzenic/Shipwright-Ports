@@ -88,9 +88,11 @@ public class MainActivity extends SDLActivity{
     private static final int TOUCH_FACE_BUTTON_LAYOUT_GAMECUBE = 2;
     private static final String SUPPORT_FILES_VERSION_MARKER = ".android_support_files_version";
     // Bump only for support archive/layout changes. Extractor YAML is content-versioned separately.
-    private static final String SUPPORT_FILES_VERSION = "soh-9.3.2-controller-hud-support-2";
+    private static final String SUPPORT_FILES_VERSION = "soh-9.3.3-support-1";
     private AlertDialog dataRootMigrationDialog;
     private AlertDialog setupProgressDialog;
+    private boolean awaitingStorageSettings;
+    private boolean startupComplete;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -113,7 +115,8 @@ public class MainActivity extends SDLActivity{
         if (hasStoragePermission()) {
             beginSetupOrChooseDataRoot();
         } else {
-            requestStoragePermission();
+            // Launch Settings after the first resume, so it cannot be mistaken for the return.
+            getWindow().getDecorView().post(this::requestStoragePermission);
         }
 
         setupControllerOverlay();
@@ -507,12 +510,26 @@ public class MainActivity extends SDLActivity{
     private static final int FILE_PICKER_REQUEST_CODE = 0;
 
     private void requestStoragePermission() {
+        if (isFinishing() || isDestroyed() || awaitingStorageSettings) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Android 11+ → MANAGE_EXTERNAL_STORAGE
             if (!Environment.isExternalStorageManager()) {
                 Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
                 intent.setData(Uri.parse("package:" + getPackageName()));
-                startActivityForResult(intent, STORAGE_PERMISSION_REQUEST_CODE);
+                // A singleInstance activity can receive RESULT_CANCELED immediately.
+                // Settings does not return a useful result; check access on resume instead.
+                awaitingStorageSettings = true;
+                try {
+                    startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (android.content.ActivityNotFoundException | SecurityException failure) {
+                        awaitingStorageSettings = false;
+                        showStorageAccessFailure();
+                    }
+                }
             } else {
                 beginSetupOrChooseDataRoot();
             }
@@ -827,15 +844,6 @@ public class MainActivity extends SDLActivity{
 
         } else if (requestCode == FILE_PICKER_REQUEST_CODE) {
             nativeHandleSelectedFile(null);
-        } else if (requestCode == STORAGE_PERMISSION_REQUEST_CODE) {
-            // Handle MANAGE_EXTERNAL_STORAGE result
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                if (Environment.isExternalStorageManager()) {
-                    beginSetupOrChooseDataRoot();
-                } else {
-                    showStorageAccessFailure();
-                }
-            }
         }
     }
 
@@ -948,6 +956,11 @@ public class MainActivity extends SDLActivity{
         if (controllerMotion == null) controllerMotion = new ControllerMotion(this);
         controllerMotion.resume();
         if (integratedTouchView != null) integratedTouchView.resume();
+        if (awaitingStorageSettings) {
+            awaitingStorageSettings = false;
+            if (hasStoragePermission()) beginSetupOrChooseDataRoot();
+            else showStorageAccessFailure();
+        }
     }
 
     @Override
@@ -1245,8 +1258,21 @@ public class MainActivity extends SDLActivity{
         button.animate().scaleX(scale).scaleY(scale).setDuration(60).start();
     }
 
+    public void onExtractionFinished() {
+        runOnUiThread(() -> {
+            startupComplete = true;
+            applyTouchControlsVisibility();
+        });
+    }
+
     private void applyTouchControlsVisibility() {
         if (overlayView == null) {
+            return;
+        }
+        // Native extraction runs before gameplay can publish touch/menu state.
+        if (!startupComplete) {
+            overlayView.setVisibility(View.GONE);
+            if (integratedTouchView != null) integratedTouchView.setVisibility(View.GONE);
             return;
         }
 

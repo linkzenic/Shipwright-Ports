@@ -126,13 +126,24 @@ UIFont* TouchFont(CGFloat size) {
 }
 - (void)publish {
     TouchHud_SetRegularHudVisible(!_shown&&!_editing);
-    std::array<float,30> anchors{};bool navi=false;
+    std::array<float,32> anchors{};bool navi=false;
     if(_layout.width<=0||_layout.height<=0) return;
     for(auto& c:_layout.controls) if(c.slot>=0&&_placement.visible(c.key)) {
         anchors[c.slot*3]=c.bounds.cx()/_layout.width;anchors[c.slot*3+1]=c.bounds.cy()/_layout.height;
         anchors[c.slot*3+2]=std::min(c.bounds.w,c.bounds.h)*.76f/_layout.height;
         if(c.slot==8)navi=c.key=="fairy"||c.key=="map"||(_config.style==3&&c.key=="cu");
     }
+    auto* map = _layout.find("map");
+    const float mapRight = map ? (map->bounds.x+map->bounds.w)/_layout.width : .68f;
+    float diamondBottom = .0f;
+    for (auto& c : _layout.controls) {
+        if (_placement.visible(c.key) && (c.key=="a" || c.key=="b" || c.key=="cl" || c.key=="cd" ||
+            (_config.style!=3 && c.key=="cr"))) {
+            diamondBottom=std::max(diamondBottom,(c.bounds.y+c.bounds.h)/_layout.height);
+        }
+    }
+    anchors[30]=(1+mapRight)*.5f;
+    anchors[31]=(1+(diamondBottom>0?diamondBottom:.89f))*.5f;
     TouchHud_SetLayout(anchors.data(),anchors.size(),_shown&&!_editing&&!_suspended&&!_menuVisible&&!(_state&1),navi);
 }
 - (BOOL)floating:(const TouchHud::Control&)c { return c.stick==0?_config.left:c.stick==1&&_config.right; }

@@ -57,7 +57,7 @@ int main() {
   assert(ControllerHud::Plate(ControllerHud::Restoration, 4).y == 43);
   assert(ControllerHud::Plate(ControllerHud::Restoration, 7).x == 44);
   constexpr ControllerHud::Rect restoration[] = {
-    {262,48,16}, {250,36,16}, {262,24,16}, {286,23,17}, {31,43,14},
+    {262,48,16}, {250,36,16}, {262,24,16}, {284,22,21}, {31,43,14},
     {31,69,14}, {18,56,14}, {44,56,14}, {239,12,18}, {274,36,16}
   };
   for (int slot = 0; slot < 10; ++slot) {

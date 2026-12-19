@@ -4,6 +4,9 @@
 extern "C" {
 #endif
 int TouchHud_IsActive(void);
+int TouchHud_SwapCorners(void);
+void TouchHud_WalletOrigin(int16_t* x, int16_t* y);
+int16_t TouchHud_MinimapShift(int16_t originalX);
 int TouchHud_RegularHudVisible(void);
 void TouchHud_SetRegularHudVisible(int visible);
 int TouchHud_ItemHidden(int slot);

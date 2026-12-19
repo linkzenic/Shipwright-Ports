@@ -851,6 +851,12 @@ void SohMenu::AddMenuSettings() {
         .Options(CheckboxOptions().DefaultValue(true).Tooltip(
             "Sets the right camera stick's origin where you touch inside its area. "
             "When disabled, its origin is fixed. Independent of Floating Left Stick."));
+    AddWidget(path, "Swap Minimap and Rupees", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_SETTING("TouchControls.SwapMinimapAndRupees"))
+        .RaceDisable(false)
+        .Options(CheckboxOptions().DefaultValue(false).Tooltip(
+            "Moves the minimap to the left and rupees to the right while touch controls are visible. "
+            "Hide touch controls to restore your usual HUD positions."));
     AddWidget(path, "Disable Touch Controls", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_SETTING("TouchControls.Disabled"))
         .RaceDisable(false)

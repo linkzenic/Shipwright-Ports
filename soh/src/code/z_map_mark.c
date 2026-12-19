@@ -5,6 +5,7 @@
 #include "soh/ResourceManagerHelpers.h"
 #include "soh/Enhancements/cosmetics/cosmeticsTypes.h"
 #include "soh/Enhancements/savestate_serialize.h"
+#include "soh/Enhancements/controls/TouchHud.h"
 
 typedef struct {
     /* 0x00 */ void* texture;
@@ -125,9 +126,13 @@ void MapMark_DrawForDungeon(PlayState* play) {
         s32 Right_MC_Margin = CVarGetInteger(CVAR_COSMETIC("HUD.Margin.R"), 0);
         s32 Bottom_MC_Margin = CVarGetInteger(CVAR_COSMETIC("HUD.Margin.B"), 0);
 
-        s32 X_Margins_Minimap_ic;
+        const bool swapCorners = TouchHud_SwapCorners();
+        s32 X_Margins_Minimap_ic = 0;
         s32 Y_Margins_Minimap_ic;
-        if (CVarGetInteger(CVAR_COSMETIC("HUD.Minimap.UseMargins"), 0) != 0) {
+        if (swapCorners) {
+            X_Margins_Minimap_ic = TouchHud_MinimapShift(R_DGN_MINIMAP_X);
+            Y_Margins_Minimap_ic = 8;
+        } else if (CVarGetInteger(CVAR_COSMETIC("HUD.Minimap.UseMargins"), 0) != 0) {
             if (CVarGetInteger(CVAR_COSMETIC("HUD.Minimap.PosType"), 0) == ORIGINAL_LOCATION) {
                 X_Margins_Minimap_ic = Right_MC_Margin;
             };
@@ -157,7 +162,7 @@ void MapMark_DrawForDungeon(PlayState* play) {
                 const s32 PosX_Minimap_ori =
                     GREG(94) + OTRGetRectDimensionFromRightEdge(markPointX + X_Margins_Minimap_ic) + 204;
                 const s32 PosY_Minimap_ori = GREG(95) + markPoint->y + Y_Margins_Minimap_ic + 140;
-                if (CVarGetInteger(CVAR_COSMETIC("HUD.Minimap.PosType"), 0) != ORIGINAL_LOCATION) {
+                if (!swapCorners && CVarGetInteger(CVAR_COSMETIC("HUD.Minimap.PosType"), 0) != ORIGINAL_LOCATION) {
                     rectTop = (markPoint->y + Y_Margins_Minimap_ic + 140 +
                                CVarGetInteger(CVAR_COSMETIC("HUD.Minimap.PosY"), 0));
                     if (CVarGetInteger(CVAR_COSMETIC("HUD.Minimap.PosType"), 0) == ANCHOR_LEFT) {

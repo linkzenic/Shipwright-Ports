@@ -21,6 +21,19 @@ inline const Source* Resolve(const std::vector<Source>& sources, const std::stri
     }
     return selected && ((!requireInstance && matches == 1) || selected->instance == instance) ? selected : nullptr;
 }
+// Match the port's assigned controller, rather than alphabetical device names.
+inline const Source* ResolveDefault(const std::vector<Source>& sources, const std::vector<int>& assigned,
+                                    int preferred = -1) {
+    const Source* selected = nullptr;
+    for (const auto& source : sources) {
+        bool allowed = false;
+        for (int id : assigned) if (id == source.instance) allowed = true;
+        if (!allowed) continue;
+        if (source.instance == preferred) return &source;
+        if (!selected || source.instance < selected->instance) selected = &source;
+    }
+    return selected;
+}
 #if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
 bool NeedsControllerSelection(uint8_t port);
 bool BuiltinAvailable();
@@ -31,6 +44,7 @@ bool Enabled(uint8_t port);
 void Enable(uint8_t port, bool enabled);
 std::string SelectedName(uint8_t port);
 void Select(uint8_t port, const Source* source);
+void SelectDefault(uint8_t port);
 bool Read(uint8_t port, float& pitch, float& yaw);
 #endif
 } // namespace MobileGyro

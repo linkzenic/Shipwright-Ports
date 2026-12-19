@@ -26,6 +26,8 @@
 #include <ship/Context.h>
 #ifdef __ANDROID__
 #include <ship/port/mobile/MobileImpl.h>
+#include <SDL2/SDL.h>
+#include <jni.h>
 static bool sAimingThisFrame = false;
 static bool sWasAimingLastFrame = false;
 static int sAimingGraceFrames = 0;
@@ -887,8 +889,9 @@ void OTRGlobals::RunExtract(int argc, char* argv[]) {
                 }
                 lastExtractFailed = extractFailed;
                 if (extractFailed) {
-                    SohGui::RegisterPopup("Extraction Failed",
-                                          "The ROM could not be extracted. Check the log for details.", "OK", "");
+                    const std::string details = extract.GetExtractionError();
+                    SPDLOG_ERROR("Extraction Failed: {}", details);
+                    SohGui::RegisterPopup("Extraction Failed", details, "OK", "");
                     extractFailed = false;
                 }
                 extractionTask.reset();
@@ -1681,6 +1684,23 @@ extern "C" void InitOTR(int argc, char* argv[]) {
 #endif
     OTRGlobals::Instance = new OTRGlobals();
     OTRGlobals::Instance->RunExtract(argc, argv);
+#ifdef __ANDROID__
+    // Both Android overlays must yield to the entire boot flow, not just individual popups.
+    if (auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv())) {
+        if (auto activity = static_cast<jobject>(SDL_AndroidGetActivity())) {
+            jclass cls = env->GetObjectClass(activity);
+            if (auto ready = env->GetMethodID(cls, "onExtractionFinished", "()V")) {
+                env->CallVoidMethod(activity, ready);
+            }
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                SPDLOG_ERROR("Failed to enable Android touch controls after extraction");
+            }
+            env->DeleteLocalRef(cls);
+            env->DeleteLocalRef(activity);
+        }
+    }
+#endif
 
     OTRGlobals::Instance->Initialize();
     CustomMessageManager::Instance = new CustomMessageManager();

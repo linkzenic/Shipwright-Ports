@@ -7,7 +7,7 @@ static int testState=2|16;
 static uint32_t testHeld=0;
 static float cameraX=0,cameraY=0;
 static bool nativeActive=false;
-static std::array<float,30> published;
+static std::array<float,32> published;
 int TouchHud_GetState(void){return testState;}
 int TouchHud_GetBindings(int style,int32_t* b,int count){
     if(count!=TouchHud::BindingCount)return 0;
@@ -17,7 +17,12 @@ int TouchHud_GetBindings(int style,int32_t* b,int count){
 void TouchHud_SetButton(uint32_t mask,int down){if(down)testHeld|=mask;else testHeld&=~mask;}
 void TouchHud_SetStick(int,int){}
 void TouchHud_Reset(void){testHeld=0;nativeActive=false;}
-void TouchHud_SetLayout(const float* values,int count,int visible,int){nativeActive=visible;if(values&&count==30)std::copy(values,values+30,published.begin());}
+void TouchHud_SetRegularHudVisible(int){}
+void TouchHud_SetLayout(const float* values,int count,int visible,int){
+    nativeActive=visible;
+    assert(values && count==published.size());
+    std::copy_n(values,count,published.begin());
+}
 void SOHiOS_SetCameraStick(float x,float y){cameraX=x;cameraY=y;}
 void SOHiOS_RequestMenuToggle(void){}
 void SOHiOS_RefreshOverlay(void){}
@@ -44,6 +49,8 @@ void SOHiOS_RefreshOverlay(void){}
     for(int style=1;style<=3;style++) {
         [self configure:Config{style,1,.55f,true,true,false}];_state=testState;[self rebuild];
         assert(_layout.find("a")&&_layout.find("start"));[self publish];assert(nativeActive);
+        assert(published[30]>.5f && published[30]<=1.f);
+        assert(published[31]>.5f && published[31]<=1.f);
         auto a=_layout.find("a")->bounds;
         SOHTestTouch* t=[SOHTestTouch new];t.location=CGPointMake(a.cx(),a.cy());
         [self touchesBegan:[NSSet setWithObject:t] withEvent:nil];assert(testHeld&0x8000);

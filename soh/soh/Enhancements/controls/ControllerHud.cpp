@@ -83,7 +83,8 @@ static int VisualStyle() {
 
 static std::string LoadArt(const std::string& name, bool plate = false, bool blank = false) {
     const auto manager = Ship::Context::GetRawInstance()->GetResourceManager();
-    const auto file = manager->GetArchiveManager()->LoadFile("controller-hud/" + name);
+    const bool shoulder = name == "restoration-zr.png";
+    const auto file = manager->GetArchiveManager()->LoadFile("controller-hud/" + (shoulder ? "project-restoration.png" : name));
     if (!file || !file->Buffer || file->Buffer->empty() || file->Buffer->size() > 4 * 1024 * 1024)
         return {};
     int width, height, channels;
@@ -91,19 +92,74 @@ static std::string LoadArt(const std::string& name, bool plate = false, bool bla
     const int byteCount = static_cast<int>(file->Buffer->size());
     if (!stbi_info_from_memory(bytes, byteCount, &width, &height, &channels))
         return {};
-    if (plate ? (width != 2048 || height != 1024) : (width != height || width < 32 || width > 512))
+    if ((plate || shoulder) ? (width != 2048 || height != 1024) : (width != height || width < 32 || width > 512))
         return {};
     auto* image = stbi_load_from_memory(bytes, byteCount, &width, &height, &channels, STBI_rgb_alpha);
     if (!image)
         return {};
-    const int size = plate ? 156 : width;
+    const int size = shoulder ? 256 : plate ? 156 : width;
     std::vector<uint8_t> pixels(size * size * 4);
-    for (int y = 0; y < size; ++y) {
-        std::copy_n(image + 4 * (y * width + (plate ? 190 : 0)), size * 4, pixels.data() + y * size * 4);
-        if (plate) {
-            for (int x = 0; x < size; ++x) {
-                const float radius = std::hypot(x + .5f - size / 2.f, y + .5f - size / 2.f);
-                pixels[4 * (y * size + x) + 3] *= std::clamp(size / 2.f + .5f - radius, 0.f, 1.f);
+    if (shoulder) {
+        // Trace the original Restoration shoulder in display-space units. Each edge
+        // contributes an inward distance so the bevel stays even around the corners.
+        static constexpr struct { float x, y; } outline[] = {
+            { 2, 3 }, { 3, 1.7f }, { 5, 1.2f }, { 9, 1.2f }, { 19, 1.5f }, { 31, 2.2f },
+            { 44, 3.1f }, { 56, 4.3f }, { 69, 5.9f }, { 75, 7 }, { 81, 8 }, { 84, 9 },
+            { 87.5f, 10.2f }, { 90, 11.8f }, { 92.3f, 14.2f }, { 94, 17 }, { 95.5f, 20 },
+            { 97, 24 }, { 98, 28 }, { 98.5f, 33 }, { 98.3f, 35 }, { 97, 36.5f },
+            { 95, 37 }, { 5, 37 }, { 3, 36.6f }, { 2, 35.2f }, { 1.6f, 33 }, { 1.6f, 5 }
+        };
+        struct InwardEdge { float nx, ny, offset; };
+        std::array<InwardEdge, std::size(outline)> edges;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            auto a = outline[i], b = outline[(i + 1) % edges.size()];
+            const float length = std::hypot(b.x - a.x, b.y - a.y);
+            const float nx = (a.y - b.y) / length, ny = (b.x - a.x) / length;
+            edges[i] = { nx, ny, -(nx * a.x + ny * a.y) };
+        }
+        for (int x = 0; x < size; ++x) {
+            const float px = (x + .5f) * 100.f / size;
+            float top = 0.f;
+            for (auto edge : edges)
+                if (edge.ny > 0.f) top = std::max(top, -(edge.nx * px + edge.offset) / edge.ny);
+            for (int y = 0; y < size; ++y) {
+                const float py = (y + .5f) * 38.f / size;
+                float distance = 100.f;
+                for (auto edge : edges)
+                    distance = std::min(distance, edge.nx * px + edge.ny * py + edge.offset);
+                // Round the corners within the existing shoulder silhouette.
+                constexpr float radius = 9.f;
+                const float dx = std::abs(px - 50.05f) - (48.45f - radius);
+                const float dy = std::abs(py - 19.1f) - (17.9f - radius);
+                const float cornerDistance = radius - std::hypot(std::max(dx, 0.f), std::max(dy, 0.f)) -
+                                             std::min(std::max(dx, dy), 0.f);
+                distance = std::min(distance, cornerDistance);
+                // Sample the face button from its transparent halo through its bright rim and
+                // inner bevel. Convert distance to atlas texels using the actual HUD plate sizes.
+                const float texelsPerUnit = (156.f / ControllerHud::Plate(ControllerHud::Restoration, 0).size) *
+                                            ControllerHud::Plate(ControllerHud::Restoration, 3).size / 100.f;
+                const float sample = std::clamp(5.f + distance * texelsPerUnit, 0.f, 76.f);
+                const int row = static_cast<int>(sample);
+                const float fraction = sample - row;
+                const float depth = std::clamp((py - top) / std::max(1.f, 36.f - top), 0.f, 1.f);
+                const float lighting = depth * depth * (3.f - 2.f * depth);
+                auto* pixel = pixels.data() + 4 * (y * size + x);
+                auto component = [&](int sy, int channel) { return image[4 * (sy * width + 190 + 78) + channel]; };
+                for (int c = 0; c < 4; ++c) {
+                    const float upper = (1 - fraction) * component(row, c) + fraction * component(row + 1, c);
+                    const float lower = (1 - fraction) * component(155 - row, c) + fraction * component(154 - row, c);
+                    pixel[c] = c == 3 && sample == 0.f ? 0 : static_cast<uint8_t>((1 - lighting) * upper + lighting * lower);
+                }
+            }
+        }
+    } else {
+        for (int y = 0; y < size; ++y) {
+            std::copy_n(image + 4 * (y * width + (plate ? 190 : 0)), size * 4, pixels.data() + y * size * 4);
+            if (plate) {
+                for (int x = 0; x < size; ++x) {
+                    const float radius = std::hypot(x + .5f - size / 2.f, y + .5f - size / 2.f);
+                    pixels[4 * (y * size + x) + 3] *= std::clamp(size / 2.f + .5f - radius, 0.f, 1.f);
+                }
             }
         }
     }
@@ -172,8 +228,11 @@ static ControllerHud::Rect ScreenRect(int style, int slot, bool item) {
         const auto equipped = gSaveContext.equips.buttonItems[slot];
         const bool sword = slot == 0 && ((equipped >= ITEM_SWORD_KOKIRI && equipped <= ITEM_SWORD_BGS) ||
                                          equipped == ITEM_SWORD_KNIFE);
-        if (!sword)
-            rect.y += (rect.size - smaller) / 2;
+        rect.y += (rect.size - smaller) / 2;
+        if (sword) {
+            ++rect.x;
+            ++rect.y;
+        }
         rect.size = smaller;
     }
     if (!paused && slot >= 4 && slot <= 7) {
@@ -371,7 +430,7 @@ static void DrawPlate(PlayState* play, int style, int slot, int alpha) {
     auto rect = ScreenRect(style, slot, false);
     if (style == ControllerHud::WindWaker && slot == 3)
         --rect.y;
-    const int height = style == ControllerHud::Restoration && slot == 3 ? 7 : rect.size;
+    const int height = style == ControllerHud::Restoration && slot == 3 ? 9 : rect.size;
     const char* art = Art(style, slot);
     if (!art || !alpha)
         return;
@@ -499,13 +558,18 @@ static void DrawActionLabel(PlayState* play, void* texture, int slot, int alpha)
     } else {
         rect.y += (rect.size - height) / 2;
     }
+    const float scale = slot == 9 ? 1.44f : 1.f;
+    const float width = rect.size * scale;
+    const float labelHeight = height * scale;
+    const int left = std::lround(4 * (rect.x + (rect.size - width) / 2));
+    const int top = std::lround(4 * (rect.y + (height - labelHeight) / 2));
     OPEN_DISPS(play->state.gfxCtx);
     gDPPipeSync(OVERLAY_DISP++);
     gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
     gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, alpha);
     gDPLoadTextureBlock_4b(OVERLAY_DISP++, texture, G_IM_FMT_IA, 48, 16, 0, G_TX_CLAMP, G_TX_CLAMP, 0, 0, 0, 0);
-    gSPWideTextureRectangle(OVERLAY_DISP++, rect.x * 4, rect.y * 4, (rect.x + rect.size) * 4, (rect.y + height) * 4,
-                            G_TX_RENDERTILE, 0, 0, (48 << 10) / rect.size, (16 << 10) / height);
+    gSPWideTextureRectangle(OVERLAY_DISP++, left, top, left + std::lround(4 * width), top + std::lround(4 * labelHeight),
+                            G_TX_RENDERTILE, 0, 0, std::lround((48 << 10) / width), std::lround((16 << 10) / labelHeight));
     CLOSE_DISPS(play->state.gfxCtx);
 }
 

@@ -1208,6 +1208,7 @@ void SohInputEditorWindow::DrawGyroSection(uint8_t port) {
 #endif
     ImGui::SetNextItemWidth(SCALE_IMGUI_SIZE(180));
     if (showSourceSelector && ImGui::BeginCombo("Gyro Source", MobileGyro::SelectedName(port).c_str())) {
+        if (ImGui::Selectable("Default controller")) MobileGyro::SelectDefault(port);
         if (MobileGyro::BuiltinAvailable() && ImGui::Selectable("Built-in gyro", !MobileGyro::UsesController(port)))
             MobileGyro::Select(port, nullptr);
         const auto sources = MobileGyro::Sources();
