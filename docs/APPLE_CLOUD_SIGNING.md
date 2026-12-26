@@ -50,6 +50,19 @@ Increase the build number when changing iCloud Drive metadata. iOS may take time
 to register the visible SOH folder and finish uploads. The app reports confirmed
 and pending uploads separately. Keep the app open for initial large transfers.
 
+## Apple TV memory limit
+
+tvOS builds request Apple's [Increased Memory Limit](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.kernel.increased-memory-limit)
+by default, independently of iCloud. This is a request, not a guaranteed memory budget.
+Enable the capability for the tvOS App ID and refresh the provisioning profile before
+signing. If using an unsigned IPA, the final signer must include
+`com.apple.developer.kernel.increased-memory-limit` as a Boolean set to true
+with a matching profile. An unsigned IPA alone cannot grant the capability.
+
+For signing setups without this capability, set `SOH_TVOS_INCREASED_MEMORY_LIMIT=OFF`
+when running `scripts/configure-ios.sh` or pass `-DSOH_TVOS_INCREASED_MEMORY_LIMIT=OFF`
+to CMake. This does not disable CloudKit or change iOS entitlements.
+
 ## Apple TV LAN transfers
 
 Use the displayed LAN address on a trusted local network. Upload saves, mods,

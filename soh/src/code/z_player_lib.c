@@ -2233,6 +2233,35 @@ void Player_DrawPauseImpl(PlayState* play, void* gameplayKeep, void* linkObject,
     CLOSE_DISPS(play->state.gfxCtx);
 }
 
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+// Render an independent pause pose from the loaded player's skeleton and object banks.
+void Player_DrawDashboardDoll(PlayState* play, int framebuffer, s16 yaw) {
+    Player* player = GET_PLAYER(play);
+    SkelAnime preview = player->skelAnime;
+    const int sword = CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD), shield = CUR_EQUIP_VALUE(EQUIP_TYPE_SHIELD);
+    void* pose = LINK_IS_CHILD ? (shield == PLAYER_SHIELD_DEKU ? gLinkPauseChildDekuShieldJointTable : gLinkPauseChildJointTable)
+                              : (sword == PLAYER_SWORD_BIGGORON ? gLinkPauseAdultBgsJointTable :
+                                 shield ? gLinkPauseAdultShieldJointTable : gLinkPauseAdultJointTable);
+    preview.jointTable = ResourceMgr_LoadArrayByNameAsVec3s(pose);
+    if (!preview.jointTable) return;
+    Vec3f pos = { 0, LINK_IS_CHILD ? -130 : -175, -100 };
+    Vec3s rot = { 0, yaw, 0 };
+    Vec3f eye = { 0, 0, -400 }, at = { 0, 0, 0 };
+    OPEN_DISPS(play->state.gfxCtx);
+    gsSPSetFB(WORK_DISP++, framebuffer);
+    Matrix_Push();
+    Player_DrawPauseImpl(play, play->objectCtx.status[0].segment, play->objectCtx.status[player->actor.objBankIndex].segment,
+                         &preview, &pos, &rot, LINK_IS_CHILD ? .046f : .047f, sword,
+                         TUNIC_EQUIP_TO_PLAYER(CUR_EQUIP_VALUE(EQUIP_TYPE_TUNIC)), shield,
+                         BOOTS_EQUIP_TO_PLAYER(CUR_EQUIP_VALUE(EQUIP_TYPE_BOOTS)), 64, 112, &eye, &at, 60,
+                         play->state.gfxCtx->curFrameBuffer, play->state.gfxCtx->curFrameBuffer + 64*112);
+    Matrix_Pop();
+    gsSPResetFB(WORK_DISP++);
+    CLOSE_DISPS(play->state.gfxCtx);
+    free(preview.jointTable);
+}
+#endif
+
 void Player_DrawPause(PlayState* play, u8* segment, SkelAnime* skelAnime, Vec3f* pos, Vec3s* rot, f32 scale, s32 sword,
                       s32 tunic, s32 shield, s32 boots) {
     Input* p1Input = &play->state.input[0];

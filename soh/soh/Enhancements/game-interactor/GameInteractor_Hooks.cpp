@@ -1,4 +1,5 @@
 #include "GameInteractor_Hooks.h"
+#include "soh/Enhancements/controls/DualScreen.h"
 
 // MARK: - Gameplay
 
@@ -247,12 +248,27 @@ void GameInteractor_ExecuteOnPlayDestroy() {
     GameInteractor::Instance->ExecuteHooks<GameInteractor::OnPlayDestroy>();
 }
 
+// World draw hooks paint on the gameplay display. Mods querying HUD visibility
+// from those hooks must see the top-screen setting, independently of the lower HUD pass.
+static thread_local bool worldHudHidden = false;
+
+uint8_t GameInteractor_NoUIActive() {
+    return GameInteractor::State::NoUIActive || worldHudHidden;
+}
+
+template <typename Hook> static void ExecuteWorldDrawHooks() {
+    const bool previous = worldHudHidden;
+    worldHudHidden = DualScreen_HidesWorldHud();
+    GameInteractor::Instance->ExecuteHooks<Hook>();
+    worldHudHidden = previous;
+}
+
 void GameInteractor_ExecuteOnPlayDrawBegin() {
-    GameInteractor::Instance->ExecuteHooks<GameInteractor::OnPlayDrawBegin>();
+    ExecuteWorldDrawHooks<GameInteractor::OnPlayDrawBegin>();
 }
 
 void GameInteractor_ExecuteOnPlayDrawEnd() {
-    GameInteractor::Instance->ExecuteHooks<GameInteractor::OnPlayDrawEnd>();
+    ExecuteWorldDrawHooks<GameInteractor::OnPlayDrawEnd>();
 }
 
 bool GameInteractor_Should(GIVanillaBehavior flag, u32 result, ...) {

@@ -1,5 +1,6 @@
 #include "ControllerHud.h"
 #include "ControllerHudLayout.h"
+#include "DualScreen.h"
 #include "ControllerHudBindings.h"
 #include "TouchHud.h"
 #include "TouchHudBindings.h"
@@ -219,7 +220,22 @@ static bool Ready(int style) {
 }
 
 static ControllerHud::Rect ScreenRect(int style, int slot, bool item) {
+    const bool windDashboard = style == ControllerHud::WindWaker && DualScreen_HudTarget();
+    if (windDashboard) style = ControllerHud::Restoration;
     auto rect = item ? ControllerHud::Item(style, slot) : ControllerHud::Plate(style, slot);
+    if (windDashboard && !item && (slot < 4 || slot == 9)) {
+        // Center WWHD's native button artwork on the shared dashboard anchors.
+        const int size = ControllerHud::Plate(ControllerHud::WindWaker, slot).size;
+        rect.x += (rect.size - size) / 2;
+        rect.y += (rect.size - size) / 2;
+        rect.size = size;
+    }
+    if (windDashboard && item && slot == 3) {
+        // WWHD places the R item inside its shoulder plate. Ammo follows the item.
+        const int insetY = ControllerHud::Item(ControllerHud::WindWaker, slot).y -
+                           ControllerHud::Plate(ControllerHud::WindWaker, slot).y;
+        rect.y = ControllerHud::Plate(style, slot).y + insetY;
+    }
     const bool paused = gPlayState && (gPlayState->pauseCtx.state || gPlayState->pauseCtx.debugState);
     rect = ControllerHud::PausePosition(rect, style, slot, paused);
     if (style == ControllerHud::Restoration && item && slot >= 0 && slot <= 3) {
@@ -451,6 +467,17 @@ extern "C" int ControllerHud_IsActive() {
     return Ready(VisualStyle());
 }
 
+extern "C" const char* ControllerHud_SlotLabel(int slot) {
+    static const char* names[] = { "B", "C-left", "C-down", "C-right", "D-up", "D-down", "D-left", "D-right" };
+    if (slot < 0 || slot > 7) return "";
+    if (slot >= 1 && slot <= 3 && ItemStyle() != ControllerHud::Original) {
+        const char* label = Label(ItemStyle(), slot);
+        static const char* defaults[] = { "B", "Y", "X", "R" };
+        return label[0] ? label : defaults[slot];
+    }
+    return names[slot];
+}
+
 extern "C" int ControllerHud_DpadEquipsEnabled() {
     const int style = CVarGetInteger(kStyle, ControllerHud::Original);
     return style == ControllerHud::Restoration || style == ControllerHud::WindWaker ||
@@ -462,7 +489,7 @@ extern "C" int ControllerHud_RestorationUtilities() {
 }
 
 extern "C" int ControllerHud_CompactMagicBar() {
-    return ControllerHud::CompactMagicBar(VisualStyle());
+    return DualScreen_HudTarget() || ControllerHud::CompactMagicBar(VisualStyle());
 }
 
 extern "C" int ControllerHud_ItemHidden(int slot) {
@@ -507,18 +534,32 @@ extern "C" uint8_t ControllerHud_EffectiveItem(int slot, uint8_t original, int f
     return item;
 }
 
-extern "C" int ControllerHud_ItemRect(int slot, int16_t* x, int16_t* y, int16_t* size) {
-    if (slot < 0 || slot > 7 || !ControllerHud_IsActive())
-        return 0;
-    const auto rect = ScreenRect(SelectedStyle(), slot, true);
+static int HudSlotRect(int slot, bool item, int16_t* x, int16_t* y, int16_t* size) {
+    if (slot < 0 || slot > 7) return 0;
+    int style = SelectedStyle();
+    if (!ControllerHud_IsActive()) {
+        if (!DualScreen_HudTarget() || slot < 4 || !ControllerHud_DpadEquipsEnabled()) return 0;
+        // Stage Vanilla D-pad equipment in the same capture area as Restoration.
+        style = ControllerHud::Restoration;
+    }
+    const auto rect = ScreenRect(style, slot, item);
     *x = rect.x;
     *y = rect.y;
     *size = rect.size;
     return 1;
 }
 
+extern "C" int ControllerHud_PlateRect(int slot, int16_t* x, int16_t* y, int16_t* size) {
+    return HudSlotRect(slot, false, x, y, size);
+}
+
+extern "C" int ControllerHud_ItemRect(int slot, int16_t* x, int16_t* y, int16_t* size) {
+    return HudSlotRect(slot, true, x, y, size);
+}
+
 extern "C" int ControllerHud_ItemQuarterRect(int slot, int16_t* x, int16_t* y, int16_t* size) {
-    if (SelectedStyle() != ControllerHud::WindWaker || slot < 0 || slot > 3 || !ControllerHud_IsActive())
+    if (SelectedStyle() != ControllerHud::WindWaker || slot < 0 || slot > 3 || !ControllerHud_IsActive() ||
+        DualScreen_HudTarget())
         return 0;
     const auto item = gSaveContext.equips.buttonItems[slot];
     const bool sword = slot == 0 && ((item >= ITEM_SWORD_KOKIRI && item <= ITEM_SWORD_BGS) || item == ITEM_SWORD_KNIFE);
@@ -696,7 +737,7 @@ extern "C" int ControllerHud_DrawDpad(PlayState* play, int16_t alpha) {
     if (!Ready(style))
         return 0;
     auto rect = ScreenRect(style, 4, false);
-    if (style == ControllerHud::Restoration) {
+    if (style == ControllerHud::Restoration || DualScreen_HudTarget()) {
         rect.x += 3;
         rect.y += 16;
         rect.size = 8;

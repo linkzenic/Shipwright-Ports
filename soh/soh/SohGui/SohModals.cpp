@@ -5,6 +5,9 @@
 #include <string>
 #include "UIWidgets.hpp"
 #include "SohGui.hpp"
+#ifdef __TVOS__
+#include "ios/SOHTVOSSettingsMenu.h"
+#endif
 
 extern "C" PlayState* gPlayState;
 struct SohModal {
@@ -20,15 +23,68 @@ std::vector<SohModal> modals;
 bool closePopup = false;
 
 void SohModalWindow::Draw() {
+#ifdef __TVOS__
+    if (!IsVisible() && modals.empty()) {
+        return;
+    }
+#else
     if (!IsVisible()) {
         return;
     }
+#endif
     DrawElement();
     // Sync up the IsVisible flag if it was changed by ImGui
     SyncVisibilityConsoleVariable();
 }
 
 void SohModalWindow::DrawElement() {
+#ifdef __TVOS__
+    static std::string sActiveModalKey;
+    if (modals.empty()) {
+        if (!sActiveModalKey.empty()) {
+            sActiveModalKey.clear();
+            SOHTVOSModal_Hide();
+        }
+        SOHTVOSSettings_SyncInputBlock();
+        closePopup = false;
+        return;
+    }
+    if (closePopup) {
+        modals.erase(modals.begin());
+        closePopup = false;
+        sActiveModalKey.clear();
+        if (modals.empty()) {
+            SOHTVOSModal_Hide();
+            return;
+        }
+    }
+    SohModal curModal = modals.at(0);
+    std::string modalKey = curModal.title_ + "\x1f" + curModal.message_ + "\x1f" + curModal.button1_ + "\x1f" + curModal.button2_;
+    if (modalKey != sActiveModalKey) {
+        sActiveModalKey = modalKey;
+        SOHTVOSModal_Show(curModal.title_.c_str(), curModal.message_.c_str(), curModal.button1_.c_str(),
+                          curModal.button2_.c_str());
+    }
+    SOHTVOSSettings_SyncInputBlock();
+    int decision = SOHTVOSModal_PollDecision();
+    if (decision != 0) {
+        sActiveModalKey.clear();
+        modals.erase(modals.begin());
+        if (modals.empty()) {
+            SOHTVOSModal_Hide();
+        }
+        if (decision == 1) {
+            if (curModal.button1callback_ != nullptr) {
+                curModal.button1callback_();
+            }
+        } else {
+            if (curModal.button2callback_ != nullptr) {
+                curModal.button2callback_();
+            }
+        }
+    }
+    return;
+#endif
     if (modals.size() > 0) {
         SohModal curModal = modals.at(0);
         if (!ImGui::IsPopupOpen(curModal.title_.c_str())) {

@@ -1,11 +1,53 @@
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <vector>
 
 #include <ship/utils/StringHelper.h>
 #include <ship/Context.h>
+
+#if defined(__TVOS__)
+// On tvOS, Library/Caches can be purged by the OS. Optional immutable mods inside
+// <AppBundle>/BundledMods are always discovered alongside user-uploaded Caches/mods,
+// with user-uploaded files of the same filename taking precedence.
+static std::vector<std::filesystem::path> CollectTVOSModFiles(const std::string& appName) {
+    std::map<std::string, std::filesystem::path> selected;
+    for (const auto& root : { Ship::Context::GetPathRelativeToAppBundle("BundledMods"),
+                              Ship::Context::GetPathRelativeToAppDirectory("mods", appName) }) {
+        std::error_code error;
+        if (!std::filesystem::is_directory(root, error)) {
+            continue;
+        }
+        std::filesystem::recursive_directory_iterator it(
+            root, std::filesystem::directory_options::skip_permission_denied, error),
+            end;
+        for (; it != end; it.increment(error)) {
+            if (error) {
+                break;
+            }
+            if (!it->is_regular_file(error)) {
+                continue;
+            }
+            auto ext = it->path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+            if (ext != ".o2r" && ext != ".otr" && ext != ".zip" && ext != ".ootrs") {
+                continue;
+            }
+            auto key = it->path().filename().string();
+            std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return std::tolower(c); });
+            selected[key] = it->path();
+        }
+    }
+    std::vector<std::filesystem::path> result;
+    result.reserve(selected.size());
+    for (const auto& [name, path] : selected) {
+        result.push_back(path);
+    }
+    return result;
+}
+#endif
 
 #include "mod_menu.h"
 #include "soh/Enhancements/audio/OotrsArchive.h"
@@ -222,11 +264,20 @@ void UpdateModFiles(bool init = false, bool reset = false) {
     std::string modsPath = Ship::Context::LocateFileAcrossAppDirs("mods", appShortName);
     std::map<std::string, std::string> tempMods;
     std::vector<std::filesystem::path> ootrsFiles;
+    const bool hadSavedList = std::string(CVAR_ENABLED_MODS_VALUE).length() > 0;
+#if defined(__TVOS__)
+    auto tvosFiles = CollectTVOSModFiles(appShortName);
+    if (!tvosFiles.empty()) {
+        {
+            for (const auto& path : tvosFiles) {
+                const std::filesystem::directory_entry p(path);
+#else
     if (modsPath.length() > 0 && std::filesystem::exists(modsPath)) {
         std::vector<std::filesystem::path> enabledFiles;
         if (std::filesystem::is_directory(modsPath)) {
             for (const std::filesystem::directory_entry& p : std::filesystem::recursive_directory_iterator(
                      modsPath, std::filesystem::directory_options::follow_directory_symlink)) {
+#endif
                 if (p.is_directory()) {
                     continue;
                 }
@@ -242,7 +293,11 @@ void UpdateModFiles(bool init = false, bool reset = false) {
                 }
                 bool enabled = SohUtils::Contains(filename, enabledModFiles);
                 if (!enabled) {
-                    tempMods.emplace(p.path().lexically_normal().generic_string(), filename);
+                    if (hadSavedList) {
+                        disabledModFiles.push_back(filename);
+                    } else {
+                        tempMods.emplace(p.path().lexically_normal().generic_string(), filename);
+                    }
                 }
                 filePaths.emplace(filename, p.path());
             }
@@ -253,6 +308,7 @@ void UpdateModFiles(bool init = false, bool reset = false) {
                 }
                 tempMods.clear();
             }
+            AfterModChange();
             if (init) {
                 std::vector<std::string> enabledTemp(enabledModFiles);
                 for (std::string mod : enabledTemp) {
@@ -562,6 +618,54 @@ void ModMenuWindow::DrawElement() {
 
 void ModMenuWindow::InitElement() {
     UpdateModFiles(true);
+}
+
+void ModMenu_Refresh() {
+    UpdateModFiles(false, false);
+}
+
+const std::vector<std::string>& ModMenu_GetEnabled() {
+    return enabledModFiles;
+}
+
+const std::vector<std::string>& ModMenu_GetDisabled() {
+    return disabledModFiles;
+}
+
+void ModMenu_SetEnabled(const std::string& file, bool enabled) {
+    if (enabled) {
+        auto it = std::find(disabledModFiles.begin(), disabledModFiles.end(), file);
+        if (it != disabledModFiles.end()) {
+            disabledModFiles.erase(it);
+        }
+        if (std::find(enabledModFiles.begin(), enabledModFiles.end(), file) == enabledModFiles.end()) {
+            enabledModFiles.push_back(file);
+        }
+    } else {
+        auto it = std::find(enabledModFiles.begin(), enabledModFiles.end(), file);
+        if (it != enabledModFiles.end()) {
+            enabledModFiles.erase(it);
+        }
+        if (std::find(disabledModFiles.begin(), disabledModFiles.end(), file) == disabledModFiles.end()) {
+            disabledModFiles.push_back(file);
+        }
+    }
+    AfterModChange();
+    SetEnabledModsCVarValue();
+}
+
+void ModMenu_MoveEnabled(const std::string& file, int delta) {
+    auto it = std::find(enabledModFiles.begin(), enabledModFiles.end(), file);
+    if (it == enabledModFiles.end()) {
+        return;
+    }
+    const ptrdiff_t idx = std::distance(enabledModFiles.begin(), it);
+    const ptrdiff_t target = idx + delta;
+    if (target < 0 || target >= static_cast<ptrdiff_t>(enabledModFiles.size())) {
+        return;
+    }
+    std::swap(enabledModFiles[static_cast<size_t>(idx)], enabledModFiles[static_cast<size_t>(target)]);
+    SetEnabledModsCVarValue();
 }
 
 void RegisterModMenuWidgets() {

@@ -1,4 +1,5 @@
 #include "global.h"
+#include "soh/Enhancements/controls/DualScreen.h"
 #include "vt.h"
 #include <string.h>
 
@@ -261,6 +262,7 @@ void PadMgr_ProcessInputs(PadMgr* padMgr) {
                     }
                 }
 
+                if (i == 0) DualScreen_FilterPad(&input->cur);
                 if (!padMgr->ctrlrIsConnected[i]) {
                     padMgr->ctrlrIsConnected[i] = true;
                     osSyncPrintf(VT_FGCOL(YELLOW));

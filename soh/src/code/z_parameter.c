@@ -24,6 +24,7 @@
 #include "soh/Enhancements/speedrun/Speedrun.h"
 #include "soh/Enhancements/controls/TouchHud.h"
 #include "soh/Enhancements/controls/ControllerHud.h"
+#include "soh/Enhancements/controls/DualScreen.h"
 
 #include "message_data_static.h"
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -4285,6 +4286,8 @@ void Interface_DrawItemButtons(PlayState* play) {
                                     (C_Up_BTN_Pos[0] + 16) << 2, (C_Up_BTN_Pos[1] + 16) << 2, G_TX_RENDERTILE, 0, 0,
                                     2 << 10, 2 << 10);
             gDPPipeSync(OVERLAY_DISP++);
+            if (!TouchHud_NaviUtilityIcon() && TouchHud_WindowIcon(8, cUpLabelTextures[gSaveContext.language], temp,
+                                                                   0xffffff, 1, .25f, 0, 0)) temp = 0;
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, TouchHud_NaviUtilityIcon() ? 0 : temp);
             gDPSetEnvColor(OVERLAY_DISP++, 0, 0, 0, 0);
             gDPSetCombineLERP(OVERLAY_DISP++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0,
@@ -4704,6 +4707,11 @@ void Interface_DrawItemIconTexture(PlayState* play, void* texture, s16 button) {
                              interfaceCtx->cRightAlpha, interfaceCtx->dpadUpAlpha, interfaceCtx->dpadDownAlpha,
                              interfaceCtx->dpadLeftAlpha, interfaceCtx->dpadRightAlpha };
         if (touchAlpha[button] > 0) TouchHud_MarkContent(button);
+        const int opacity = touchAlpha[button] * CLAMP(CVarGetFloat(CVAR_SETTING("TouchControls.Opacity"), .55f), .15f, 1.f);
+        if (TouchHud_WindowIcon(button, isBombArrow ? gItemIcons[ITEM_BOW] : texture, opacity, 0xffffff, 1, 1, 0, 0)) {
+            if (isBombArrow) TouchHud_WindowIcon(button, gItemIcons[ITEM_BOMB], opacity, 0xffffff, .5f, .5f, .08f, -.08f);
+            goto finishItemIcon;
+        }
         gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255,
                        (u16)(touchAlpha[button] * CLAMP(CVarGetFloat(CVAR_SETTING("TouchControls.Opacity"), .55f), .15f, 1.f)));
     }
@@ -4740,6 +4748,7 @@ void Interface_DrawItemIconTexture(PlayState* play, void* texture, s16 button) {
                                 0, overlayStep, overlayStep);
     }
 
+finishItemIcon:
     CLOSE_DISPS(play->state.gfxCtx);
 }
 
@@ -4987,8 +4996,9 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
     s16 touchAmmoSize;
     if (ControllerHud_ItemRect(button, &ItemIconPos[button][0], &ItemIconPos[button][1], &touchAmmoSize)) {
         ItemIconPos[button][0] += touchAmmoSize - 12;
-        ItemIconPos[button][1] += touchAmmoSize + 1;
+        ItemIconPos[button][1] += DualScreen_HudTarget() && button >= 4 ? touchAmmoSize - 5 : touchAmmoSize + 1;
     }
+    int touchTint = 0xffffff;
     if (TouchHud_ItemRect(button, &ItemIconPos[button][0], &ItemIconPos[button][1], &touchAmmoSize)) {
         ItemIconPos[button][0] += touchAmmoSize - 12;
         ItemIconPos[button][1] += touchAmmoSize - 5;
@@ -5005,10 +5015,12 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
         gDPPipeSync(OVERLAY_DISP++);
 
         if (ammo == BombArrows_GetEffectiveMaxAmmo()) {
+            touchTint = 0x78ff00;
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 120, 255, 0, alpha);
         }
 
         if (ammo == 0) {
+            touchTint = 0x646464;
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 100, 100, 100, alpha);
         }
 
@@ -5016,7 +5028,9 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
             ammo -= 10;
         }
 
-        if (!ControllerHud_DrawAmmo(play, button, i ? (void*)_gAmmoDigit0Tex[i] : NULL,
+        if (TouchHud_WindowIcon(button, _gAmmoDigit0Tex[ammo], alpha, touchTint, .34f, .34f, .42f, .45f)) {
+            if (i) TouchHud_WindowIcon(button, _gAmmoDigit0Tex[i], alpha, touchTint, .34f, .34f, .16f, .45f);
+        } else if (!ControllerHud_DrawAmmo(play, button, i ? (void*)_gAmmoDigit0Tex[i] : NULL,
                                     (void*)_gAmmoDigit0Tex[ammo])) {
         if (i != 0) {
             OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, (u8*)_gAmmoDigit0Tex[i], 8, 8, ItemIconPos[button][0],
@@ -5054,10 +5068,12 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
                    ((i == ITEM_STICK) && (AMMO(i) == CUR_CAPACITY(UPG_STICKS))) ||
                    ((i == ITEM_NUT) && (AMMO(i) == CUR_CAPACITY(UPG_NUTS))) || ((i == ITEM_BOMBCHU) && (ammo == 50)) ||
                    ((i == ITEM_BEAN) && (ammo == 15)) || GameInteractor_Should(VB_COLOR_AMMO_GREEN, false, i)) {
+            touchTint = 0x78ff00;
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 120, 255, 0, alpha);
         }
 
         if (ammo == 0) {
+            touchTint = 0x646464;
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 100, 100, 100, alpha);
         }
 
@@ -5065,7 +5081,9 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
             ammo -= 10;
         }
 
-        if (!ControllerHud_DrawAmmo(play, button, i ? (void*)_gAmmoDigit0Tex[i] : NULL,
+        if (TouchHud_WindowIcon(button, _gAmmoDigit0Tex[ammo], alpha, touchTint, .34f, .34f, .42f, .45f)) {
+            if (i) TouchHud_WindowIcon(button, _gAmmoDigit0Tex[i], alpha, touchTint, .34f, .34f, .16f, .45f);
+        } else if (!ControllerHud_DrawAmmo(play, button, i ? (void*)_gAmmoDigit0Tex[i] : NULL,
                                     (void*)_gAmmoDigit0Tex[ammo])) {
         if (i != 0) {
             OVERLAY_DISP = Gfx_TextureIA8(OVERLAY_DISP, (u8*)_gAmmoDigit0Tex[i], 8, 8, ItemIconPos[button][0],
@@ -5220,7 +5238,7 @@ const char* digitTextures[] = { gCounterDigit0Tex, gCounterDigit1Tex, gCounterDi
                                 gCounterDigit2Tex, gCounterDigit3Tex, gCounterDigit4Tex, gCounterDigit5Tex,
                                 gCounterDigit6Tex, gCounterDigit7Tex, gCounterDigit8Tex };
 
-void Interface_Draw(PlayState* play) {
+static void Interface_DrawPass(PlayState* play, bool dashboardCopy) {
     static s16 magicArrowEffectsR[] = { 255, 100, 255 };
     static s16 magicArrowEffectsG[] = { 0, 100, 255 };
     static s16 magicArrowEffectsB[] = { 0, 255, 100 };
@@ -5286,12 +5304,7 @@ void Interface_Draw(PlayState* play) {
     }
     // #endregion
 
-    if (GameInteractor_NoUIActive()) {
-        return;
-    }
-
     OPEN_DISPS(play->state.gfxCtx);
-
     gSPSegment(OVERLAY_DISP++, 0x02, interfaceCtx->parameterSegment);
     gSPSegment(OVERLAY_DISP++, 0x07, interfaceCtx->doActionSegment);
     gSPSegment(OVERLAY_DISP++, 0x08, interfaceCtx->iconItemSegment);
@@ -5372,7 +5385,7 @@ void Interface_Draw(PlayState* play) {
                     Y_Margins_RC = 0;
                 }
                 s16 PosX_RC_ori = OTRGetRectDimensionFromLeftEdge(26 + X_Margins_RC);
-                s16 PosY_RC_ori = 206 + Y_Margins_RC;
+                s16 PosY_RC_ori = (DualScreen_HudTarget() ? 214 : 206) + Y_Margins_RC;
                 if (swapCorners && CVarGetInteger(CVAR_COSMETIC("HUD.Rupees.PosType"), 0) != HIDDEN) {
                     PosX_RC = walletX;
                     PosY_RC = walletY;
@@ -5558,13 +5571,21 @@ void Interface_Draw(PlayState* play) {
             Interface_DrawMagicBar(play);
         }
 
-        Minimap_Draw(play);
+        #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+        if (DualScreen_HudTarget()) {
+            if (DualScreen_ShowMap()) DualScreen_DrawMap(play);
+        } else
+#endif
+        {
+            Minimap_Draw(play);
+        }
 
-        if ((R_PAUSE_MENU_MODE != 2) && (R_PAUSE_MENU_MODE != 3)) {
+        if (!dashboardCopy && (R_PAUSE_MENU_MODE != 2) && (R_PAUSE_MENU_MODE != 3)) {
             if (CVarGetInteger(CVAR_ENHANCEMENT("MirroredWorld"), 0)) {
                 gSPMatrix(OVERLAY_DISP++, interfaceCtx->view.projectionFlippedPtr,
                           G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
             }
+            DualScreen_Top(play);
             Attention_Draw(&play->actorCtx.targetCtx, play); // Draw Z-Target
             if (CVarGetInteger(CVAR_ENHANCEMENT("MirroredWorld"), 0)) {
                 gSPMatrix(OVERLAY_DISP++, interfaceCtx->view.projectionPtr,
@@ -5575,6 +5596,7 @@ void Interface_Draw(PlayState* play) {
             if (CVarGetInteger(CVAR_ENHANCEMENT("EnemyHealthBar"), 0)) {
                 Interface_DrawEnemyHealthBar(&play->actorCtx.targetCtx, play);
             }
+            DualScreen_Bottom(play);
         }
 
         Gfx_SetupDL_39Overlay(play->state.gfxCtx);
@@ -5671,6 +5693,9 @@ void Interface_Draw(PlayState* play) {
             R_B_LABEL_DD = (1 << 10) / (WREG(37 + languageOffset) / 100.0f);
             if (ControllerHud_IsActive()) {
                 ControllerHud_DrawBAction(play, interfaceCtx->doActionSegment[1]);
+            } else if (TouchHud_WindowIcon(0, interfaceCtx->doActionSegment[1], interfaceCtx->bAlpha,
+                                           0xffffff, 1, 1.f/3, 0, 0)) {
+                TouchHud_MarkContent(0);
             } else {
                 gSPWideTextureRectangle(OVERLAY_DISP++, BbtnPosX << 2, BbtnPosY << 2,
                                         (BbtnPosX + DO_ACTION_TEX_WIDTH()) << 2, (BbtnPosY + DO_ACTION_TEX_HEIGHT()) << 2,
@@ -5765,11 +5790,18 @@ void Interface_Draw(PlayState* play) {
 
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, dPadColor.r, dPadColor.g, dPadColor.b, dpadAlpha);
             if (fullUi && !TouchHud_IsActive() && !ControllerHud_DrawDpad(play, dpadAlpha)) {
+                s16 side = 32;
+                s16 upX, upY, upSize;
+                if (DualScreen_HudTarget() && ControllerHud_PlateRect(4, &upX, &upY, &upSize)) {
+                    DpadPosX = upX + 3;
+                    DpadPosY = upY + 16;
+                    side = 8;
+                }
                 gDPLoadTextureBlock(OVERLAY_DISP++, gDPadTex, G_IM_FMT_IA, G_IM_SIZ_16b, 32, 32, 0,
                                     G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK,
                                     G_TX_NOLOD, G_TX_NOLOD);
-                gSPWideTextureRectangle(OVERLAY_DISP++, DpadPosX << 2, DpadPosY << 2, (DpadPosX + 32) << 2,
-                                        (DpadPosY + 32) << 2, G_TX_RENDERTILE, 0, 0, (1 << 10), (1 << 10));
+                gSPWideTextureRectangle(OVERLAY_DISP++, DpadPosX << 2, DpadPosY << 2, (DpadPosX + side) << 2,
+                                        (DpadPosY + side) << 2, G_TX_RENDERTILE, 0, 0, (32 << 10) / side, (32 << 10) / side);
             }
 
             // DPad-Up Button Icon & Ammo Count
@@ -5902,14 +5934,17 @@ void Interface_Draw(PlayState* play) {
                                           ? interfaceCtx->doActionSegment[0] : interfaceCtx->doActionSegment[1];
                 gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255,
                                (u16)(interfaceCtx->aAlpha * CLAMP(CVarGetFloat(CVAR_SETTING("TouchControls.Opacity"), .55f), .15f, 1.f)));
-                gDPLoadTextureBlock_4b(OVERLAY_DISP++, actionTexture, G_IM_FMT_IA,
-                                       DO_ACTION_TEX_WIDTH(), DO_ACTION_TEX_HEIGHT(), 0,
-                                       G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
-                                       G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-                gSPWideTextureRectangle(OVERLAY_DISP++, actionX * 4, actionY * 4,
-                                        (actionX + actionSize) * 4, (actionY + actionHeight) * 4,
-                                        G_TX_RENDERTILE, 0, 0, (DO_ACTION_TEX_WIDTH() << 10) / actionSize,
-                                        (DO_ACTION_TEX_HEIGHT() << 10) / actionHeight);
+                if (!TouchHud_WindowIcon(9, actionTexture, interfaceCtx->aAlpha *
+                        CLAMP(CVarGetFloat(CVAR_SETTING("TouchControls.Opacity"), .55f), .15f, 1.f), 0xffffff, 1, 1.f/3, 0, 0)) {
+                    gDPLoadTextureBlock_4b(OVERLAY_DISP++, actionTexture, G_IM_FMT_IA,
+                                           DO_ACTION_TEX_WIDTH(), DO_ACTION_TEX_HEIGHT(), 0,
+                                           G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                           G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+                    gSPWideTextureRectangle(OVERLAY_DISP++, actionX * 4, actionY * 4,
+                                            (actionX + actionSize) * 4, (actionY + actionHeight) * 4,
+                                            G_TX_RENDERTILE, 0, 0, (DO_ACTION_TEX_WIDTH() << 10) / actionSize,
+                                            (DO_ACTION_TEX_HEIGHT() << 10) / actionHeight);
+                }
             }
         } else if (ControllerHud_IsActive()) {
             if (fullUi) {
@@ -5926,10 +5961,11 @@ void Interface_Draw(PlayState* play) {
         gDPPipeSync(OVERLAY_DISP++);
 
         func_8008A994(interfaceCtx);
+        if (dashboardCopy) goto finishHudPass;
         svar3 = 16;
 
-        if ((pauseCtx->state == 6) && (pauseCtx->unk_1E4 == 3)) {
-            // Inventory Equip Effects
+        if ((pauseCtx->state == 6) && (pauseCtx->unk_1E4 == 3) && !DualScreen_HudTarget()) {
+            // The flying icon connects inventory and HUD only when they share a screen.
             gSPSegment(OVERLAY_DISP++, 0x08, pauseCtx->iconItemSegment);
             Gfx_SetupDL_42Overlay(play->state.gfxCtx);
             gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATERGBA_PRIM, G_CC_MODULATERGBA_PRIM);
@@ -6133,7 +6169,7 @@ void Interface_Draw(PlayState* play) {
             }
         }
 
-        if ((play->pauseCtx.state == 0) && (play->pauseCtx.debugState == 0) &&
+        if (!DualScreen_IsAssigning() && (play->pauseCtx.state == 0) && (play->pauseCtx.debugState == 0) &&
             (play->gameOverCtx.state == GAMEOVER_INACTIVE) && (msgCtx->msgMode == MSGMODE_NONE) &&
             !(player->stateFlags2 & PLAYER_STATE2_ATTEMPT_PLAY_FOR_ACTOR) &&
             (play->transitionTrigger == TRANS_TRIGGER_OFF) && (play->transitionMode == TRANS_MODE_OFF) &&
@@ -6554,10 +6590,12 @@ void Interface_Draw(PlayState* play) {
         }
     }
 
+    if (dashboardCopy) goto finishHudPass;
     if (pauseCtx->debugState == 3) {
         FlagSet_Update(play);
     }
 
+    DualScreen_EndHud(play);
     if (interfaceCtx->unk_244 != 0) {
         gDPPipeSync(OVERLAY_DISP++);
         gSPDisplayList(OVERLAY_DISP++, sSetupDL_80125A60);
@@ -6565,7 +6603,18 @@ void Interface_Draw(PlayState* play) {
         gDPFillRectangle(OVERLAY_DISP++, 0, 0, gScreenWidth - 1, gScreenHeight - 1);
     }
 
+finishHudPass:
     CLOSE_DISPS(play->state.gfxCtx);
+}
+
+void Interface_Draw(PlayState* play) {
+    if (GameInteractor_NoUIActive()) return;
+    DualScreen_BeginHud(play);
+    if (DualScreen_MirrorHud()) {
+        Interface_DrawPass(play, true);
+        DualScreen_EndHud(play);
+    }
+    Interface_DrawPass(play, false);
 }
 
 void Interface_DrawTotalGameplayTimer(PlayState* play) {

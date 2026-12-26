@@ -1,4 +1,5 @@
 #include "TouchHud.h"
+#include "DualScreen.h"
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
 #include "TouchHudGeometry.h"
 #include "TouchHudBindings.h"
@@ -14,6 +15,11 @@
 #ifdef __ANDROID__
 #include <jni.h>
 #endif
+#include <fast/Fast3dGui.h>
+#include <fast/resource/type/Texture.h>
+#include <ship/resource/ResourceManager.h>
+#include "soh/ResourceManagerHelpers.h"
+#include <vector>
 #include <atomic>
 #include <array>
 #include <mutex>
@@ -38,8 +44,23 @@ std::atomic<int> stickX{0}, stickY{0};
 std::atomic<int> rightX{0}, rightY{0};
 std::mutex layoutMutex;
 std::array<TouchHud::Anchor, 10> anchors;
+struct WindowIcon {
+    std::string path;
+    TouchHud::Anchor anchor;
+    int alpha, color;
+    float width, height, dx, dy;
+};
+std::vector<WindowIcon> pendingIcons, windowIcons;
 float walletX = .84f, walletY = .945f;
 void Reset() { held = pending = 0; pendingMap = mapPressed = pendingNavi = naviPressed = false; stickX = stickY = rightX = rightY = 0; }
+bool AcceptsTouchInput() {
+#if defined(__IOS__) && !defined(__TVOS__)
+    // The Duo dashboard draws the inventory HUD while the upper touch controls still steer Link.
+    return active && !regularHudVisible && !(state.load() & 1);
+#else
+    return TouchHud_IsActive();
+#endif
+}
 bool ManualJumpActive() {
     return CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"), 0) &&
            !CVarGetInteger(CVAR_SETTING("DisableChanges"), 0);
@@ -50,6 +71,9 @@ bool OcarinaPlaying() {
 }
 void Init() {
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnGameFrameUpdate>([] {
+        // This hook runs after Interface_Draw. Keep its completed list for interpolated frames.
+        windowIcons.swap(pendingIcons);
+        pendingIcons.clear();
         const auto context = Ship::Context::GetRawInstance();
         const bool menu = context && context->GetWindow() && context->GetWindow()->GetGui() &&
                           context->GetWindow()->GetGui()->GetMenuOrMenubarVisible();
@@ -70,6 +94,49 @@ void Init() {
 }
 RegisterShipInitFunc init(Init);
 }
+// Native overlays span the window, even when the game viewport is pillarboxed.
+// The game thread builds one list per tick; every interpolated frame reuses it.
+extern "C" int TouchHud_WindowIcon(int slot, const void* texture, int alpha, int color,
+                                    float width, float height, float dx, float dy) {
+    if (!TouchHud_IsActive() || slot < 0 || slot >= 10 || !texture ||
+        (!CVarGetInteger(CVAR_PREFIX_ADVANCED_RESOLUTION ".Enabled", 0) && !CVarGetInteger(CVAR_LOW_RES_MODE, 0)) ||
+        !ResourceMgr_OTRSigCheck((char*)texture)) return 0;
+    std::lock_guard lock(layoutMutex);
+    if (!TouchHud::Valid(anchors[slot])) return 0;
+    if (alpha > 0)
+        pendingIcons.push_back({static_cast<const char*>(texture), anchors[slot], alpha, color, width, height, dx, dy});
+    return 1;
+}
+
+#if defined(__IOS__) && !defined(__TVOS__)
+extern "C" bool SOHDuoUsesSplitViewport();
+#endif
+extern "C" void TouchHud_DrawWindowIcons() {
+    if (windowIcons.empty() || !TouchHud_IsActive()) return;
+    auto* context = Ship::Context::GetRawInstance();
+    auto gui = std::dynamic_pointer_cast<Fast::Fast3dGui>(context->GetWindow()->GetGui());
+    if (!gui) return;
+    auto* vp = ImGui::GetMainViewport();
+    auto* list = ImGui::GetForegroundDrawList(vp);
+    float height = vp->Size.y;
+#if defined(__IOS__) && !defined(__TVOS__)
+    if (SOHDuoUsesSplitViewport()) height = std::floor(height / 2);
+#endif
+    for (const auto& icon : windowIcons) {
+        if (!gui->HasTextureByName(icon.path)) {
+            auto res = context->GetResourceManager()->LoadResource(icon.path, false);
+            auto tex = std::dynamic_pointer_cast<Fast::Texture>(res);
+            if (!tex) continue;
+            gui->LoadGuiTexture(icon.path, *tex, "", ImVec4(1, 1, 1, 1));
+        }
+        const auto rect = TouchHud::ProjectWindow(icon.anchor, vp->Size.x, height, icon.width, icon.height,
+                                                  icon.dx, icon.dy);
+        list->AddImage(gui->GetTextureByName(icon.path), { vp->Pos.x + rect.left, vp->Pos.y + rect.top },
+                       { vp->Pos.x + rect.right, vp->Pos.y + rect.bottom }, { 0, 0 }, { 1, 1 },
+                       IM_COL32(icon.color >> 16, (icon.color >> 8) & 255, icon.color & 255, icon.alpha));
+    }
+}
+
 extern "C" int TouchHud_GetState() { return state; }
 extern "C" int TouchHud_GetBindings(int style, int32_t* bindings, int count) {
     if (!bindings || count != TouchHud::BindingCount) return 0;
@@ -107,7 +174,7 @@ extern "C" int TouchHud_SetRightStick(int x, int y) {
     return 1;
 }
 extern "C" uint32_t TouchHud_RightStick(int8_t* x, int8_t* y) {
-    if (!TouchHud_IsActive()) return 0;
+    if (!AcceptsTouchInput()) return 0;
     int style = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle);
     if (style != 1 && style != 2) return 0;
     const auto result = TouchHud::RouteRightStick(style, (state.load() & 128) != 0,
@@ -194,7 +261,7 @@ extern "C" int16_t TouchHud_MinimapShift(int16_t originalX) {
 
 extern "C" int TouchHud_NaviUtilityIcon() { return TouchHud_IsActive() && naviUtilityIcon; }
 extern "C" int TouchHud_RegularHudVisible() {
-    return regularHudVisible;
+    return regularHudVisible || DualScreen_UsingBottom();
 }
 extern "C" int TouchHud_IsActive() { return active && !TouchHud_RegularHudVisible() && !(state.load() & 1); }
 extern "C" void TouchHud_MarkContent(int slot) {
@@ -214,16 +281,16 @@ extern "C" int TouchHud_ItemRect(int slot, int16_t* x, int16_t* y, int16_t* size
     return true;
 }
 extern "C" uint32_t TouchHud_Buttons() {
-    if (!TouchHud_IsActive()) { Reset(); return 0; }
+    if (!AcceptsTouchInput()) { Reset(); return 0; }
     mapPressed = pendingMap.exchange(false);
     naviPressed = pendingNavi.exchange(false);
     return TouchHud::OcarinaButtons(held.load() | pending.exchange(0), (state.load() & 128) != 0,
                                    CVarGetInteger(CVAR_SETTING("CustomOcarina.Enabled"), 0) != 0);
 }
-extern "C" int TouchHud_MapPressed() { return TouchHud_IsActive() && mapPressed.exchange(false); }
-extern "C" int TouchHud_NaviPressed() { return TouchHud_IsActive() && naviPressed.exchange(false); }
+extern "C" int TouchHud_MapPressed() { return AcceptsTouchInput() && mapPressed.exchange(false); }
+extern "C" int TouchHud_NaviPressed() { return AcceptsTouchInput() && naviPressed.exchange(false); }
 extern "C" void TouchHud_Stick(int8_t* x, int8_t* y) {
-    if (!TouchHud_IsActive()) return;
+    if (!AcceptsTouchInput()) return;
     if (stickX != 0 || stickY != 0) { *x = stickX; *y = stickY; }
 }
 #else
@@ -233,6 +300,8 @@ extern "C" void TouchHud_SetButton(uint32_t, int) { }
 extern "C" void TouchHud_SetStick(int, int) { }
 extern "C" void TouchHud_Reset() { }
 extern "C" void TouchHud_SetLayout(const float*, int, int, int) { }
+extern "C" int TouchHud_WindowIcon(int, const void*, int, int, float, float, float, float) { return 0; }
+extern "C" void TouchHud_DrawWindowIcons() {}
 extern "C" int TouchHud_IsActive() { return 0; }
 extern "C" int TouchHud_SwapCorners() { return 0; }
 extern "C" void TouchHud_WalletOrigin(int16_t*, int16_t*) {}

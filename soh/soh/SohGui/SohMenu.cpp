@@ -1,9 +1,12 @@
+#include "soh/Enhancements/controls/TouchHud.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <ship/Context.h>
 
 #include "SohMenu.h"
 #if defined(__IOS__) && !defined(__TVOS__)
 #include "ios/SOHiOSTouchControls.h"
+#elif defined(__TVOS__)
+#include "ios/SOHTVOSSettingsMenu.h"
 #endif
 
 extern "C" {
@@ -106,6 +109,14 @@ void SohMenu::AddMenuElements() {
 
 void SohMenu::InitElement() {
     Ship::Menu::InitElement();
+#ifdef __TVOS__
+    SOHTVOSSettings_SetMenu(this);
+    // Apple TV has no mouse or keyboard: controller navigation must always be enabled so
+    // Classic ImGui Menu / tool windows are navigable and game inputs stay blocked while open.
+    if (CVarGetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0) == 0) {
+        CVarSetInteger(CVAR_IMGUI_CONTROLLER_NAV, 1);
+    }
+#endif
 
     disabledMap = {
         { DISABLE_FOR_NO_VSYNC,
@@ -172,14 +183,45 @@ void SohMenu::UpdateElement() {
     if (SOHiOS_ConsumeMenuToggleRequest()) {
         ToggleVisibility();
     }
+#elif defined(__TVOS__)
+    // Never let Minus/Back close the Settings menu while capturing a controller binding.
+    if (SOHTVOSSettings_IsCapturingInput()) {
+        SOHTVOSSettings_ConsumeCloseRequest();
+        if (!IsVisible()) {
+            Show();
+        }
+    } else if (SOHTVOSSettings_ConsumeCloseRequest()) {
+        SOHTVOSSettings_SetOpen(false);
+        if (IsVisible()) {
+            Hide();
+        }
+        auto gui = Ship::Context::GetRawInstance()->GetWindow()->GetGui();
+        if (gui && !gui->GetMenuOrMenubarVisible()) {
+            ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+        }
+    }
+    // Apply UIKit requests on the game thread before selecting the menu renderer.
+    if (SOHTVOSSettings_ConsumeClassicMenuRequest()) {
+        SOHTVOSSettings_SetClassicMenu(true);
+    }
 #endif
     Ship::Menu::UpdateElement();
 #if defined(__IOS__) && !defined(__TVOS__)
     SOHiOS_SetTouchControlsMenuVisible(IsVisible());
+#elif defined(__TVOS__)
+    SOHTVOSSettings_SetOpen(IsVisible() && mMenuElementsInitialized && !SOHTVOSSettings_ShouldUseClassicMenu());
+    SOHTVOSSettings_SyncInputBlock();
 #endif
 }
 
 void SohMenu::Draw() {
+    TouchHud_DrawWindowIcons();
+#ifdef __TVOS__
+    if (IsVisible() && mMenuElementsInitialized && !SOHTVOSSettings_ShouldUseClassicMenu()) {
+        SyncVisibilityConsoleVariable();
+        return;
+    }
+#endif
     Ship::Menu::Draw();
 }
 

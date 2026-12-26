@@ -1,4 +1,5 @@
 ﻿#include "OTRGlobals.h"
+#include "soh/Enhancements/controls/DualScreen.h"
 #include "OTRAudio.h"
 #include <algorithm>
 #include <atomic>
@@ -1977,6 +1978,7 @@ void RunCommands(Gfx* Commands, int time, int step, int denom, int count) {
         std::unordered_map<Mtx*, MtxF> mtx_replacements =
             (time == denom) ? std::unordered_map<Mtx*, MtxF>() : FrameInterpolation_Interpolate((float)time / denom);
         intp->mInterpolationT = (float)time / denom;
+        DualScreen_PreparePass(i == count - 1);
         wnd->DrawAndRunGraphicsCommands(Commands, mtx_replacements);
         intp->mInterpolationIndex++;
     }
@@ -2032,6 +2034,7 @@ extern "C" void Graph_ProcessGfxCommands(Gfx* commands) {
     }
 
     RunCommands(commands, start_time, step, next_original_frame, count);
+    DualScreen_PublishFrame();
 
     last_fps = fps;
     last_update_rate = R_UPDATE_RATE;
@@ -2393,6 +2396,7 @@ extern "C" void OTRControllerCallback(uint8_t rumble) {
 }
 
 extern "C" float OTRGetAspectRatio() {
+    if (DualScreen_HudTarget()) return 4.0f / 3.0f;
     return Ship::Context::GetRawInstance()->GetWindow()->GetAspectRatio();
 }
 

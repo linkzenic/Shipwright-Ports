@@ -1,0 +1,206 @@
+diff --git a/src/fast/backends/gfx_opengl.cpp b/src/fast/backends/gfx_opengl.cpp
+index ad9b1dde..74825b38 100644
+--- a/src/fast/backends/gfx_opengl.cpp
++++ b/src/fast/backends/gfx_opengl.cpp
+@@ -19,6 +19,10 @@
+ #endif
+ 
+ #include "fast/backends/gfx_opengl.h"
++#ifdef ENABLE_VULKAN
++#include "fast/backends/gfx_vulkan.h"
++#include "fast/Fast3dWindow.h"
++#endif
+ #include "ship/window/gui/Gui.h"
+ #include <prism/processor.h>
+ #include <fstream>
+@@ -28,6 +32,152 @@
+ #include "ship/config/ConsoleVariable.h"
+ 
+ namespace Fast {
++#ifdef __ANDROID__
++static int alphaCaptureTarget = -1;
++static GLuint alphaCaptureFbo = 0;
++static std::unordered_map<int, GLuint> dashboardFboMap;
++
++struct AsyncPboSlot {
++    GLuint pbo = 0;
++    GLsync fence = nullptr;
++    size_t capacity = 0;
++    int fbId = -1;
++    uint32_t width = 0;
++    uint32_t height = 0;
++};
++struct AsyncPboChannel {
++    AsyncPboSlot slots[2];
++    int writeIdx = 0;
++};
++static AsyncPboChannel dashboardPboChannels[3];
++
++static bool PumpAsyncPbo(AsyncPboChannel& ch, int fbId, GLuint fbo, uint32_t width, uint32_t height,
++                         uint16_t* rgba16Out, uint8_t* rgba8Out) {
++    if (!fbo || !width || !height) return false;
++    const size_t bytes = static_cast<size_t>(width) * height * 4;
++    GLint prevReadFb = 0, prevPackPbo = 0;
++    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFb);
++    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &prevPackPbo);
++
++    bool ready = false;
++    AsyncPboSlot& prev = ch.slots[1 - ch.writeIdx];
++    if (prev.fence != nullptr) {
++        GLenum status = glClientWaitSync(prev.fence, 0, 0);
++        if (status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED) {
++            glDeleteSync(prev.fence);
++            prev.fence = nullptr;
++            if (prev.fbId == fbId && prev.width == width && prev.height == height && prev.pbo != 0) {
++                glBindBuffer(GL_PIXEL_PACK_BUFFER, prev.pbo);
++                const auto* mapped = static_cast<const uint8_t*>(
++                    glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT));
++                if (mapped != nullptr) {
++                    if (rgba16Out != nullptr) {
++                        const size_t count = static_cast<size_t>(width) * height;
++                        for (size_t i = 0; i < count; ++i) {
++                            const uint8_t r = (mapped[i * 4 + 0] >> 3) & 0x1F;
++                            const uint8_t g = (mapped[i * 4 + 1] >> 3) & 0x1F;
++                            const uint8_t b = (mapped[i * 4 + 2] >> 3) & 0x1F;
++                            const uint8_t a = mapped[i * 4 + 3] >= 0x80 ? 1 : 0;
++                            rgba16Out[i] = (r << 11) | (g << 6) | (b << 1) | a;
++                        }
++                    } else if (rgba8Out != nullptr) {
++                        memcpy(rgba8Out, mapped, bytes);
++                    }
++                    glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
++                    ready = true;
++                }
++            }
++        } else if (status == GL_WAIT_FAILED) {
++            glDeleteSync(prev.fence);
++            prev.fence = nullptr;
++        }
++    }
++
++    AsyncPboSlot& cur = ch.slots[ch.writeIdx];
++    if (cur.fence == nullptr) {
++        if (cur.pbo == 0) {
++            glGenBuffers(1, &cur.pbo);
++        }
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, cur.pbo);
++        if (cur.capacity < bytes) {
++            glBufferData(GL_PIXEL_PACK_BUFFER, bytes, nullptr, GL_STREAM_READ);
++            cur.capacity = bytes;
++        }
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
++        glPixelStorei(GL_PACK_ALIGNMENT, 1);
++        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++        cur.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++        cur.fbId = fbId;
++        cur.width = width;
++        cur.height = height;
++        glFlush();
++        ch.writeIdx = 1 - ch.writeIdx;
++    }
++
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, prevPackPbo);
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, prevReadFb);
++    return ready;
++}
++
++void SetAlphaCaptureTarget(int id) {
++#ifdef ENABLE_VULKAN
++    if (auto window = std::dynamic_pointer_cast<Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow())) {
++        if (auto interpreter = window->GetInterpreterWeak().lock()) {
++            if (auto* renderer = dynamic_cast<GfxRenderingAPIVK*>(interpreter->GetCurrentRenderingAPI())) {
++                renderer->SetAlphaCaptureTarget(id);
++                return;
++            }
++        }
++    }
++#endif
++    alphaCaptureTarget = id;
++    alphaCaptureFbo = 0;
++}
++void ReadAlphaCapture(int width, int height, uint8_t* pixels) {
++#ifdef ENABLE_VULKAN
++    if (auto window = std::dynamic_pointer_cast<Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow())) {
++        if (auto interpreter = window->GetInterpreterWeak().lock()) {
++            if (auto* renderer = dynamic_cast<GfxRenderingAPIVK*>(interpreter->GetCurrentRenderingAPI())) {
++                renderer->ReadAlphaCapture(width, height, pixels);
++                return;
++            }
++        }
++    }
++#endif
++    GLint previous;
++    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, alphaCaptureFbo);
++    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, previous);
++}
++bool ReadFramebufferAsync(int slotGroup, int fbId, uint32_t width, uint32_t height, uint16_t* rgba16Buf) {
++#ifdef ENABLE_VULKAN
++    if (auto window = std::dynamic_pointer_cast<Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow())) {
++        if (auto interpreter = window->GetInterpreterWeak().lock()) {
++            if (auto* renderer = dynamic_cast<GfxRenderingAPIVK*>(interpreter->GetCurrentRenderingAPI())) {
++                return renderer->ReadFramebufferAsync(slotGroup, fbId, width, height, rgba16Buf);
++            }
++        }
++    }
++#endif
++    if (slotGroup < 0 || slotGroup >= 3) return false;
++    auto it = dashboardFboMap.find(fbId);
++    if (it == dashboardFboMap.end()) return false;
++    return PumpAsyncPbo(dashboardPboChannels[slotGroup], fbId, it->second, width, height, rgba16Buf, nullptr);
++}
++bool ReadAlphaCaptureAsync(uint32_t width, uint32_t height, uint8_t* pixels) {
++#ifdef ENABLE_VULKAN
++    if (auto window = std::dynamic_pointer_cast<Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow())) {
++        if (auto interpreter = window->GetInterpreterWeak().lock()) {
++            if (auto* renderer = dynamic_cast<GfxRenderingAPIVK*>(interpreter->GetCurrentRenderingAPI())) {
++                return renderer->ReadAlphaCaptureAsync(width, height, pixels);
++            }
++        }
++    }
++#endif
++    return PumpAsyncPbo(dashboardPboChannels[1], alphaCaptureTarget, alphaCaptureFbo, width, height, nullptr, pixels);
++}
++#endif
+ int GfxRenderingAPIOGL::GetMaxTextureSize() {
+     GLint max_texture_size;
+     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
+@@ -847,6 +997,24 @@ void GfxRenderingAPIOGL::StartDrawToFramebuffer(int fb_id, float noise_scale) {
+         mCurrentNoiseScale = 1.0f / noise_scale;
+     }
+     glBindFramebuffer(GL_FRAMEBUFFER, fb.fbo);
++#ifdef __ANDROID__
++    if (fb_id > 0) {
++        dashboardFboMap[fb_id] = fb.fbo;
++    }
++    if (fb_id == alphaCaptureTarget) {
++        if (alphaCaptureFbo != fb.fbo) {
++            GLint previous;
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
++            glBindTexture(GL_TEXTURE_2D, fb.clrbuf);
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, fb.width, fb.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++            glBindTexture(GL_TEXTURE_2D, previous);
++            alphaCaptureFbo = fb.fbo;
++        }
++        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++    } else if (mCurrentFrameBuffer == alphaCaptureTarget) {
++        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++    }
++#endif
+     mCurrentFrameBuffer = fb_id;
+ }
+ 
+@@ -856,6 +1024,12 @@ void GfxRenderingAPIOGL::ClearFramebuffer(bool color, bool depth) {
+         glDisable(GL_SCISSOR_TEST);
+     }
+     glDepthMask(GL_TRUE);
++#ifdef __ANDROID__
++    if (mCurrentFrameBuffer == alphaCaptureTarget) {
++        color = true;
++        glClearColor(0, 0, 0, 0);
++    } else
++#endif
+     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+     glClear((color ? GL_COLOR_BUFFER_BIT : 0) | (depth ? GL_DEPTH_BUFFER_BIT : 0));
+     glDepthMask(mCurrentDepthMask ? GL_TRUE : GL_FALSE);

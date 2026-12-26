@@ -1,4 +1,5 @@
 #include "global.h"
+#include "soh/Enhancements/controls/DualScreen.h"
 #include "vt.h"
 
 #include <string.h>
@@ -652,6 +653,7 @@ void Play_Init(GameState* thisx) {
 }
 
 void Play_Update(PlayState* play) {
+    if (DualScreen_IsAssigning()) return;
     Input* input = play->state.input;
     s32 isPaused;
     s32 pad1;

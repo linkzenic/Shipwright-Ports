@@ -30,6 +30,23 @@ class Menu : public GuiWindow {
     void AddMenuEntry(std::string entryName, const char* entryCvar);
     void AddSearchWidget(SearchWidget widget);
     std::unordered_map<uint32_t, disabledInfo>& GetDisabledMap();
+    void RefreshDisabledMap();
+    std::unordered_map<std::string, MainMenuEntry>& GetMenuEntries() {
+        return menuEntries;
+    }
+    const std::vector<std::string>& GetMenuOrder() const {
+        return menuOrder;
+    }
+    const std::map<Ship::AudioBackend, const char*>& GetAvailableAudioBackendsMap() const {
+        return availableAudioBackendsMap;
+    }
+    const std::map<Fast::WindowBackend, const char*>& GetAvailableWindowBackendsMap() const {
+        return availableWindowBackendsMap;
+    }
+    Fast::WindowBackend GetConfigWindowBackend() const {
+        return configWindowBackend;
+    }
+    void SetConfigWindowBackend(Fast::WindowBackend backend);
 
   protected:
     ImVec2 mOriginalSize;

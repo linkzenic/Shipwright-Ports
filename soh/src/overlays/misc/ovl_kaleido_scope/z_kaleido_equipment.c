@@ -13,6 +13,23 @@ static u8 sAdultUpgrades[] = { UPG_QUIVER, UPG_BOMB_BAG, UPG_STRENGTH, UPG_SCALE
 static u8 sChildUpgradeItemBases[] = { ITEM_BULLET_BAG_30, ITEM_BOMB_BAG_20, ITEM_BRACELET, ITEM_SCALE_SILVER };
 static u8 sAdultUpgradeItemBases[] = { ITEM_QUIVER_30, ITEM_BOMB_BAG_20, ITEM_BRACELET, ITEM_SCALE_SILVER };
 
+// The dashboard's left column displays upgrades, not equippable gear.
+int KaleidoScope_DashboardUpgrade(int row, int* tint) {
+    if (row < 0 || row >= 4) return ITEM_NONE;
+    const int child = LINK_AGE_IN_YEARS == YEARS_CHILD;
+    const int useBag = row == 0 && !CUR_UPG_VALUE(UPG_QUIVER);
+    const int upgrade = (child || useBag) ? sChildUpgrades[row] : sAdultUpgrades[row];
+    const int level = CUR_UPG_VALUE(upgrade);
+    if (!level || level > (upgrade == UPG_SCALE ? 2 : 3)) return ITEM_NONE;
+    const int base = (child || useBag) ? sChildUpgradeItemBases[row] : sAdultUpgradeItemBases[row];
+    const int item = base + level - 1;
+    const int toggle = CVarGetInteger(CVAR_ENHANCEMENT("ToggleStrength"), 0);
+    const int disabled = upgrade == UPG_STRENGTH && toggle && CVarGetInteger(CVAR_ENHANCEMENT("StrengthDisabled"), 0);
+    const int restricted = !CHECK_AGE_REQ_ITEM(item) && (child || useBag || (!IS_RANDO && !toggle));
+    *tint = disabled || restricted ? 100 : 255;
+    return item;
+}
+
 static u8 sUpgradeItemOffsets[] = { 0x00, 0x03, 0x06, 0x09 };
 
 static u8 sEquipmentItemOffsets[] = {

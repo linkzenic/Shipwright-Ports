@@ -31,11 +31,6 @@ void GameInteractor::State::SetPacifistMode(bool active) {
 
 // MARK: C - Bridge
 
-// MARK: - GameInteractor::State::NoUIActive
-uint8_t GameInteractor_NoUIActive() {
-    return GameInteractor::State::NoUIActive;
-}
-
 // MARK: - GameInteractor::State::LinkSize
 GILinkSize GameInteractor_GetLinkSize() {
     return GameInteractor::State::LinkSize;

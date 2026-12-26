@@ -3,6 +3,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+int TouchHud_WindowIcon(int slot, const void* texture, int alpha, int color, float width, float height, float dx, float dy);
+void TouchHud_DrawWindowIcons(void);
 int TouchHud_IsActive(void);
 int TouchHud_SwapCorners(void);
 void TouchHud_WalletOrigin(int16_t* x, int16_t* y);

@@ -10,6 +10,12 @@ inline bool Valid(const Anchor& a) {
     return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.size) &&
            a.x >= 0 && a.x <= 1 && a.y >= 0 && a.y <= 1 && a.size > 0 && a.size <= .5f;
 }
+struct WindowRect { float left, top, right, bottom; };
+inline WindowRect ProjectWindow(const Anchor& a, float width, float height, float w, float h, float dx, float dy) {
+    const float unit = height * a.size;
+    const float x = width * a.x + dx * unit, y = height * a.y + dy * unit;
+    return { x - unit * w / 2, y - unit * h / 2, x + unit * w / 2, y + unit * h / 2 };
+}
 inline Rect Project(const Anchor& a, float aspect) {
     // Same 320x240-centered widescreen coordinates as SOH's native HUD.
     const float width = 240.f * aspect;

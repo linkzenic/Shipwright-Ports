@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -11,6 +12,8 @@ void SOHiOS_SetTouchControlsMenuVisible(int visible);
 int SOHiOS_ConsumeMenuToggleRequest(void);
 void SOHiOS_RequestMenuToggle(void);
 void SOHiOS_RefreshOverlay(void);
+bool SOHDuoUsesSplitViewport(void);
+int SOHiOS_MenuIsVisible(void);
 void SOHiOS_SetCameraStick(float x, float y);
 void SOHiOS_SetTouchStickOptions(int leftFloating, int rightFloating, int transparent);
 int SOHiOS_IntegratedTouchStyle(void);

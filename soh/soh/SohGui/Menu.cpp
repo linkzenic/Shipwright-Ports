@@ -297,6 +297,22 @@ std::unordered_map<uint32_t, disabledInfo>& Menu::GetDisabledMap() {
     return disabledMap;
 }
 
+void Menu::RefreshDisabledMap() {
+    for (auto& [reason, info] : disabledMap) {
+        info.active = info.evaluation(info);
+    }
+}
+
+void Menu::SetConfigWindowBackend(Fast::WindowBackend backend) {
+    configWindowBackend = backend;
+    Ship::Context::GetRawInstance()->GetConfig()->SetInt("Window.Backend.Id", static_cast<int32_t>(backend));
+    if (auto it = windowBackendsMap.find(backend); it != windowBackendsMap.end()) {
+        Ship::Context::GetRawInstance()->GetConfig()->SetString("Window.Backend.Name", it->second);
+    }
+    Ship::Context::GetRawInstance()->GetConfig()->Save();
+    UpdateWindowBackendObjects();
+}
+
 void Menu::MenuDrawItem(WidgetInfo& widget, UIWidgets::Colors menuThemeIndex) {
     disabledTempTooltip = "This setting is disabled because: \n";
     disabledValue = false;
@@ -682,14 +698,24 @@ void Menu::DrawElement() {
     }
 
 #ifdef __TVOS__
+    // Apple TV has no mouse: keep ImGui gamepad navigation enabled whenever the classic menu is visible.
+    if (CVarGetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0) == 0) {
+        CVarSetInteger(CVAR_IMGUI_CONTROLLER_NAV, 1);
+    }
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     enum class TvosMenuNavigationRegion {
         Content,
         Sidebar,
         Header,
     };
     static TvosMenuNavigationRegion tvosNavigationRegion = TvosMenuNavigationRegion::Content;
-    if (freshOpen) {
+    static size_t tvosActiveColumn = 0;
+    static int tvosLastDrawnFrame = -10;
+    const bool justEnteredClassic = freshOpen || (ImGui::GetFrameCount() - tvosLastDrawnFrame > 2);
+    tvosLastDrawnFrame = ImGui::GetFrameCount();
+    if (justEnteredClassic) {
         tvosNavigationRegion = TvosMenuNavigationRegion::Content;
+        tvosActiveColumn = 0;
     }
 
     // Child windows prevent ImGui's spatial navigation from crossing between
@@ -921,11 +947,28 @@ void Menu::DrawElement() {
         sectionIndex = menuEntries.at(headerIndex).sidebarOrder.at(0);
     }
 #ifdef __TVOS__
-    bool focusSectionContent = false;
-    if (tvosNavigationRegion == TvosMenuNavigationRegion::Content && navLeft) {
-        tvosNavigationRegion = TvosMenuNavigationRegion::Sidebar;
+    const size_t tvosColumnCount = sidebar->at(sectionIndex).columnWidgets.size();
+    const bool tvosMultiColumn = (sidebar->at(sectionIndex).columnCount > 1) && (windowWidth >= 800) && (tvosColumnCount > 1);
+    if (tvosActiveColumn >= tvosColumnCount) {
+        tvosActiveColumn = 0;
+    }
+    bool focusSectionContent = justEnteredClassic;
+    const bool itemActivelyEdited = ImGui::IsAnyItemActive();
+    if (tvosNavigationRegion == TvosMenuNavigationRegion::Content && !itemActivelyEdited) {
+        if (navLeft) {
+            if (tvosMultiColumn && tvosActiveColumn > 0) {
+                tvosActiveColumn--;
+                focusSectionContent = true;
+            } else {
+                tvosNavigationRegion = TvosMenuNavigationRegion::Sidebar;
+            }
+        } else if (navRight && tvosMultiColumn && tvosActiveColumn + 1 < tvosColumnCount) {
+            tvosActiveColumn++;
+            focusSectionContent = true;
+        }
     } else if (tvosNavigationRegion == TvosMenuNavigationRegion::Sidebar && (navRight || navConfirm)) {
         tvosNavigationRegion = TvosMenuNavigationRegion::Content;
+        tvosActiveColumn = 0;
         focusSectionContent = true;
     }
 
@@ -950,6 +993,7 @@ void Menu::DrawElement() {
             }
             if (tvosNavigationRegion == TvosMenuNavigationRegion::Sidebar) {
                 sectionIndex = order.at(index);
+                tvosActiveColumn = 0;
                 CVarSetString(sidebarCvar, sectionIndex.c_str());
                 CVarSave();
             }
@@ -1055,7 +1099,7 @@ void Menu::DrawElement() {
                 ImGui::BeginChild(sectionId.c_str(), { columnWidth, windowHeight * 4 }, ImGuiChildFlags_AutoResizeY,
                                   ImGuiWindowFlags_NoTitleBar);
 #ifdef __TVOS__
-                if (focusSectionContent && i == 0) {
+                if (focusSectionContent && i == tvosActiveColumn) {
                     ImGui::SetWindowFocus();
                 }
 #endif
@@ -1067,6 +1111,13 @@ void Menu::DrawElement() {
             //}
             if (useColumns) {
                 ImGui::EndChild();
+#ifdef __TVOS__
+                if (tvosNavigationRegion == TvosMenuNavigationRegion::Content && i == tvosActiveColumn) {
+                    ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                        ImGui::GetColorU32(UIWidgets::ColorValues.at(menuThemeIndex)),
+                                                        5.0f, 0, 3.0f);
+                }
+#endif
             }
             if (i < columns - 1) {
                 ImGui::SameLine();
@@ -1080,6 +1131,20 @@ void Menu::DrawElement() {
     if (!popout) {
         ImGui::PopStyleVar();
     }
+#ifdef __TVOS__
+    {
+        const char* hint = "Y: Return to Apple TV Native Menu   |   L / R: Top Tabs   |   D-Pad Left / Right: Sidebar & Columns   |   A: Select";
+        ImVec2 minP = ImGui::GetWindowPos();
+        ImVec2 winSz = ImGui::GetWindowSize();
+        ImVec2 textSz = ImGui::CalcTextSize(hint);
+        ImVec2 barMin(minP.x, minP.y + winSz.y - 34.0f);
+        ImVec2 barMax(minP.x + winSz.x, minP.y + winSz.y);
+        auto* dl = ImGui::GetForegroundDrawList();
+        dl->AddRectFilled(barMin, barMax, IM_COL32(10, 30, 36, 230));
+        dl->AddText(ImVec2(minP.x + (winSz.x - textSz.x) * 0.5f, barMin.y + (34.0f - textSz.y) * 0.5f),
+                    IM_COL32(236, 198, 108, 255), hint);
+    }
+#endif
     ImGui::EndChild();
     if (popout) {
         poppedSize = ImGui::GetWindowSize();

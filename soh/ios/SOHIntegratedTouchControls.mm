@@ -392,6 +392,9 @@ void SOHiOS_ApplyIntegratedTouch(void* target,int enabled,int menuVisible) {
         [integrated configure:current];
     }
     if(integrated.superview!=window){[integrated removeFromSuperview];integrated.frame=window.bounds;[window addSubview:integrated];}
+    CGRect bounds = window.bounds;
+    if (SOHDuoUsesSplitViewport()) bounds.size.height = floor(bounds.size.height / 2);
+    integrated.frame = bounds;
     [integrated setMenuVisible:menuVisible!=0];[window bringSubviewToFront:integrated];
 }
 void SOHiOS_EditIntegratedTouch() { dispatch_async(dispatch_get_main_queue(),^{[integrated startEditing];}); }

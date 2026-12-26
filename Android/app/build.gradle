@@ -1,6 +1,7 @@
+def vulkanShaderc = System.getenv("SOH_VULKAN_SHADERC")
 def buildAsLibrary = project.hasProperty('BUILD_AS_LIBRARY');
 def buildAsApplication = !buildAsLibrary
-def androidAppVersionName = "9.3.3-ports.1"
+def androidAppVersionName = "9.3.3-ports.2"
 def sohConfigFile = (project.findProperty('sohConfigFile') ?: "shipofharkinian.json").toString()
 if (buildAsApplication) {
     apply plugin: 'com.android.application'
@@ -22,7 +23,7 @@ android {
         }
         minSdkVersion 24
         targetSdkVersion 33
-        versionCode 25
+        versionCode 26
         versionName androidAppVersionName
     }
     signingConfigs {
@@ -42,6 +43,7 @@ android {
             externalNativeBuild {
                 cmake {
                     arguments "-DSDL_SHARED=ON", "-DANDROID_STL=c++_static", "-DHAVE_LD_VERSION_SCRIPT=OFF",'-DUSE_OPENGLES=ON', "-DBUILD_REMOTE_CONTROL=1", "-DANDROID_APP_VERSION_NAME=${androidAppVersionName}", "-DSOH_CONFIG_FILENAME=${sohConfigFile}"
+                    arguments "-DLUS_ANDROID_SHADERC_LIBRARY=${vulkanShaderc ?: ''}"
                     abiFilters 'arm64-v8a'
                 }
             }
@@ -55,6 +57,7 @@ android {
             externalNativeBuild {
                 cmake {
                     arguments "-DSDL_SHARED=ON", "-DANDROID_STL=c++_static", "-DHAVE_LD_VERSION_SCRIPT=OFF",'-DUSE_OPENGLES=ON', "-DBUILD_REMOTE_CONTROL=1", "-DANDROID_APP_VERSION_NAME=${androidAppVersionName}", "-DSOH_CONFIG_FILENAME=${sohConfigFile}"
+                    arguments "-DLUS_ANDROID_SHADERC_LIBRARY=${vulkanShaderc ?: ''}"
                     abiFilters 'arm64-v8a'
                 }
             }
@@ -106,6 +109,7 @@ android {
 }
 
 dependencies {
+    implementation 'org.jsoup:jsoup:1.18.3'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation 'androidx.core:core:1.7.0' // Use the latest version
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'

@@ -870,6 +870,9 @@ static void ApplyTouchControlsState() {
         sTouchOverlay.frame = window.bounds;
         [window addSubview:sTouchOverlay];
     }
+    CGRect bounds = window.bounds;
+    if (SOHDuoUsesSplitViewport()) bounds.size.height = floor(bounds.size.height / 2);
+    sTouchOverlay.frame = bounds;
     [sTouchOverlay setSOHMenuVisible:sTouchControlsMenuVisible.load()];
     [sTouchOverlay applyVisibility];
     [window bringSubviewToFront:sTouchOverlay];
@@ -906,6 +909,7 @@ int SOHiOS_ConsumeMenuToggleRequest(void) {
 }
 
 void SOHiOS_RequestMenuToggle(void) { sTouchControlsMenuToggleRequested.store(true); }
+int SOHiOS_MenuIsVisible(void) { return sTouchControlsMenuVisible.load(); }
 void SOHiOS_RefreshOverlay(void) { ApplyTouchControlsState(); }
 extern "C" int TouchHud_SetRightStick(int x, int y);
 void SOHiOS_SetCameraStick(float x,float y) {

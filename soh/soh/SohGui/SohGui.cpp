@@ -270,6 +270,49 @@ void SetupGuiElements() {
     gui->AddGuiWindow(mTimeDisplayWindow);
     mAnchorRoomWindow = std::make_shared<AnchorRoomWindow>(CVAR_WINDOW("AnchorRoom"), "Anchor Room");
     gui->AddGuiWindow(mAnchorRoomWindow);
+
+#ifdef __TVOS__
+    // Never allow persisted desktop ImGui tool/popup windows (such as Configure Controller
+    // from an earlier build or imported PC shipofharkinian.json) to reopen and trap Apple TV users.
+    const std::vector<std::shared_ptr<Ship::GuiWindow>> disallowedTvosPopups = {
+        gui->GetGuiWindow("Configure Controller"),
+        gui->GetGuiWindow("Console"),
+        gui->GetGuiWindow("Stats"),
+        gui->GetGuiWindow("FileBrowser"),
+        mConsoleWindow,
+        mGfxDebuggerWindow,
+        mStatsWindow,
+        mModMenuWindow,
+        mAudioEditorWindow,
+        mInputViewerSettings,
+        mCosmeticsEditorWindow,
+        mActorViewerWindow,
+        mColViewerWindow,
+        mSaveEditorWindow,
+        mHookDebuggerWindow,
+        mDLViewerWindow,
+        mValueViewerWindow,
+        mMessageViewerWindow,
+        mGameplayStatsWindow,
+        mCheckTrackerSettingsWindow,
+        mEntranceTrackerSettingsWindow,
+        mHintTrackerSettingsWindow,
+        mItemTrackerSettingsWindow,
+        mTimeSplitSettingsWindow,
+        mPlandomizerWindow,
+        mAnchorRoomWindow,
+    };
+    bool clearedAnyPopup = false;
+    for (const auto& win : disallowedTvosPopups) {
+        if (win && win->IsVisible()) {
+            win->Hide();
+            clearedAnyPopup = true;
+        }
+    }
+    if (clearedAnyPopup) {
+        gui->SaveConsoleVariablesNextFrame();
+    }
+#endif
 }
 
 void Destroy() {

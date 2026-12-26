@@ -1,4 +1,5 @@
 #include "SohMenu.h"
+#include "soh/Enhancements/controls/DualScreen.h"
 #include "soh/Notification/Notification.h"
 #include "soh/Enhancements/enhancementTypes.h"
 #include "SohModals.h"
@@ -26,6 +27,7 @@
 #endif
 #ifdef __TVOS__
 #include "ios/SOHTVOSFileServer.h"
+#include "ios/SOHTVOSSettingsMenu.h"
 #endif
 
 extern "C" {
@@ -336,6 +338,19 @@ void SohMenu::AddMenuSettings() {
 
     // General - Settings
     AddWidget(path, "Menu Settings", WIDGET_SEPARATOR_TEXT);
+#ifdef __TVOS__
+    AddWidget(path, "Use tvOS Menu", WIDGET_CHECKBOX)
+        .RaceDisable(false)
+        .PreFunc([](WidgetInfo& info) {
+            static bool useTVMenu;
+            useTVMenu = !SOHTVOSSettings_ShouldUseClassicMenu();
+            info.valuePointer = &useTVMenu;
+        })
+        .Callback([](WidgetInfo& info) {
+            SOHTVOSSettings_SetClassicMenu(!*std::get<bool*>(info.valuePointer));
+        })
+        .Options(CheckboxOptions().Tooltip("Turn on to use the Apple TV menu instead of the Classic SOH menu."));
+#endif
     AddWidget(path, "Menu Theme", WIDGET_CVAR_COMBOBOX)
         .CVar(CVAR_SETTING("Menu.Theme"))
         .RaceDisable(false)
@@ -609,6 +624,14 @@ void SohMenu::AddMenuSettings() {
     for (uint32_t i = 0; i < ResourceMgr_GetNumGameVersions(); i++) {
         AddWidget(path, GetGameVersionString(i), WIDGET_TEXT);
     }
+
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+    AddSidebarEntry("Settings", "Dual Screen", 1);
+    WidgetPath dualScreenPath = { "Settings", "Dual Screen", SECTION_COLUMN_1 };
+    AddWidget(dualScreenPath, "Dual Screen", WIDGET_CUSTOM)
+        .RaceDisable(false)
+        .CustomFunction([](WidgetInfo&) { DrawDualScreenOptions(); });
+#endif
 
     // Audio Settings
     path.sidebarName = "Audio";

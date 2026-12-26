@@ -236,6 +236,17 @@ static void* sMapTexs[] = {
     sMapJPNTexs,
 };
 
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+void* KaleidoScope_LowerFloorTexture(int index) {
+    return index >= 0 && index < ARRAY_COUNT(sDungeonMapTexs) ? sDungeonMapTexs[index] : NULL;
+}
+
+void* KaleidoScope_LowerPageTile(int items, int tile) {
+    void** page = (items == 2 ? sEquipmentTexs : items ? sSelectItemTexs : sMapTexs)[gSaveContext.language];
+    return page[tile];
+}
+#endif
+
 static void* sQuestStatusTexs[] = {
     sQuestStatusENGTexs,
     sQuestStatusGERTexs,

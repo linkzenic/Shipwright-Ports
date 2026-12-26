@@ -1,0 +1,51 @@
+diff --git a/include/fast/interpreter.h b/include/fast/interpreter.h
+index ba71978d..bfd6dd33 100644
+--- a/include/fast/interpreter.h
++++ b/include/fast/interpreter.h
+@@ -412,6 +412,7 @@ class Interpreter {
+     void SetMaxFrameLatency(int latency);
+     int CreateFrameBuffer(uint32_t width, uint32_t height, uint32_t native_width, uint32_t native_height,
+                           uint8_t resize, bool forceFixedAspect = false);
++    int CreateFixedScaledFrameBuffer(uint32_t width, uint32_t height, uint32_t logicalWidth, uint32_t logicalHeight);
+     void SetFrameBuffer(int fb, float noiseScale);
+     void CopyFrameBuffer(int fb_dst_id, int fb_src_id, bool copyOnce, bool* hasCopiedPtr);
+     void ResetFrameBuffer();
+diff --git a/src/fast/interpreter.cpp b/src/fast/interpreter.cpp
+index 695f730e..ee808359 100644
+--- a/src/fast/interpreter.cpp
++++ b/src/fast/interpreter.cpp
+@@ -2420,7 +2420,7 @@ void Interpreter::AdjustVIewportOrScissor(XYWidthHeight* area) {
+     } else {
+         area->y = mActiveFrameBuffer->second.orig_height - area->y;
+ 
+-        if (mActiveFrameBuffer->second.resize) {
++        if (mActiveFrameBuffer->second.resize || mActiveFrameBuffer->second.forceFixedAspect) {
+             area->width *= RATIO_X(mActiveFrameBuffer, mCurDimensions);
+             area->height *= RATIO_Y(mActiveFrameBuffer, mCurDimensions);
+             area->x *= RATIO_X(mActiveFrameBuffer, mCurDimensions);
+@@ -5344,6 +5344,10 @@ void Interpreter::StartFrame() {
+         mNativeDimensions.height != mPrevNativeDimensions.height) {
+ 
+         for (auto& fb : mFrameBuffers) {
++            // Fixed-aspect buffers may use logical coordinates independent of their allocated resolution.
++            if (!fb.second.resize && fb.second.forceFixedAspect) {
++                continue;
++            }
+             uint32_t width = fb.second.orig_width, height = fb.second.orig_height;
+             if (fb.second.resize) {
+                 AdjustWidthHeightForScale(width, height, fb.second.native_width, fb.second.native_height);
+@@ -5531,6 +5535,14 @@ void Interpreter::SetFrameBuffer(int fb, float noiseScale) {
+     mRapi->ClearFramebuffer(false, true);
+ }
+ 
++int Interpreter::CreateFixedScaledFrameBuffer(uint32_t width, uint32_t height, uint32_t logicalWidth,
++                                             uint32_t logicalHeight) {
++    const int fb = CreateFrameBuffer(width, height, logicalWidth, logicalHeight, false, true);
++    mFrameBuffers[fb].orig_width = logicalWidth;
++    mFrameBuffers[fb].orig_height = logicalHeight;
++    return fb;
++}
++
+ void Interpreter::CopyFrameBuffer(int fb_dst_id, int fb_src_id, bool copyOnce, bool* hasCopiedPtr) {
+     // Do not copy again if we have already copied before
+     if (copyOnce && hasCopiedPtr != nullptr && *hasCopiedPtr) {

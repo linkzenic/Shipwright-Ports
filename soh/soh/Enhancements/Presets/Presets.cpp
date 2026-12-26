@@ -629,4 +629,13 @@ void RegisterPresetsWidgets() {
     LoadPresets();
 }
 
+std::vector<std::string> GetAllPresetNames() {
+    std::vector<std::string> names;
+    names.reserve(presets.size());
+    for (const auto& [name, _] : presets) {
+        names.push_back(name);
+    }
+    return names;
+}
+
 static RegisterMenuInitFunc menuInitFunc(RegisterPresetsWidgets);
