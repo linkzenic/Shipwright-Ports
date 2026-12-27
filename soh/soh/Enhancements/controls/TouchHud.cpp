@@ -6,6 +6,7 @@
 #include "TouchHudBindings.h"
 #include "TouchOcarina.h"
 #include "TouchRightStick.h"
+#include "TouchFreeLook.h"
 #include "soh/ShipInit.hpp"
 #include "soh/OTRGlobals.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
@@ -53,6 +54,7 @@ struct WindowIcon {
 };
 std::vector<WindowIcon> pendingIcons, windowIcons;
 float walletX = .84f, walletY = .945f;
+bool freeLookVisited = false;
 void Reset() { held = pending = 0; pendingMap = mapPressed = pendingNavi = naviPressed = false; stickX = stickY = rightX = rightY = 0; }
 bool AcceptsTouchInput() {
 #if defined(__IOS__) && !defined(__TVOS__)
@@ -95,6 +97,9 @@ void Init() {
         const auto content = drawnContent.exchange(0);
         if (!menu && active && gPlayState != nullptr) next |= content << 8;
         state = next;
+        // A cutscene, item camera or paused game can skip the free-look path entirely.
+        if (!freeLookVisited || menu) TouchFreeLook::input.Take(false);
+        freeLookVisited = false;
         if (menu) Reset();
     });
 }
@@ -143,6 +148,17 @@ extern "C" void TouchHud_DrawWindowIcons() {
     }
 }
 
+extern "C" void TouchHud_TakeSwipe(float* x, float* y) {
+    freeLookVisited = true;
+    const bool allow = CVarGetInteger(CVAR_SETTING("TouchControls.FreeLookMode"), 0) == 1 &&
+        TouchFreeLook::UsesCamera(TouchHud_GetStyle(), CVarGetInteger(CVAR_SETTING("TouchControls.GameCubeStickCamera"), 0)) &&
+        !(state.load() & 1) && gPlayState && GET_PLAYER(gPlayState) && !gPlayState->pauseCtx.state &&
+        !gPlayState->msgCtx.msgMode && !OcarinaPlaying() && !Player_InCsMode(gPlayState);
+    auto swipe = TouchFreeLook::input.Take(allow);
+    // One short screen edge of travel equals half a turn at default sensitivity.
+    *x = swipe.x * 32768.0f;
+    *y = swipe.y * 32768.0f;
+}
 extern "C" int TouchHud_GetStyle() {
     return CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle);
 }
@@ -194,7 +210,7 @@ extern "C" uint32_t TouchHud_RightStick(int8_t* x, int8_t* y) {
     if (result.x != 0 || result.y != 0) { *x = result.x; *y = result.y; }
     return result.buttons;
 }
-extern "C" void TouchHud_Reset() { Reset(); active = false; }
+extern "C" void TouchHud_Reset() { TouchFreeLook::input.Clear(); Reset(); active = false; }
 extern "C" void TouchHud_SetLayout(const float* values, int count, int visible, int useNaviIcon) {
     if (!visible) { active = false; return; }
     if (values == nullptr || count != 32) { active = false; return; }
@@ -211,6 +227,12 @@ extern "C" void TouchHud_SetRegularHudVisible(int visible) {
 #ifdef __ANDROID__
 extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_setRegularHudVisible(JNIEnv*, jobject, jboolean visible) {
     TouchHud_SetRegularHudVisible(visible);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_dishii_soh_MainActivity_touchLookDelta(JNIEnv*, jobject, jfloat x, jfloat y) {
+    return TouchFreeLook::input.Move(x, y);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_cancelLookDelta(JNIEnv*, jobject) {
+    TouchFreeLook::input.Clear();
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_com_dishii_soh_MainActivity_integratedRightStick(JNIEnv*, jobject, jint x, jint y) {
     return TouchHud_SetRightStick(x, y);

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "SOHiOSTouchControls.h"
+#include "SOHTouchFreeLook.h"
 #include "SOHUpdateCheck.h"
 #include "soh/Enhancements/controls/TouchHud.h"
 
@@ -260,6 +261,7 @@ typedef NS_ENUM(NSInteger, SOHAndroidButtonShape) {
 @property(nonatomic, strong) UIView* base;
 @property(nonatomic, strong) UIView* knob;
 @property(nonatomic) CGPoint stickCenter;
+@property(nonatomic) CGPoint lastLook;
 @property(nonatomic) CGFloat stickDiameter;
 @property(nonatomic) int controllerAxisX;
 @property(nonatomic) int controllerAxisY;
@@ -320,6 +322,11 @@ typedef NS_ENUM(NSInteger, SOHAndroidButtonShape) {
 }
 
 - (void)updateForPoint:(CGPoint)point {
+    if (self.controllerAxisX == kAxisRightX && SOHTouchLookMove(point, _lastLook, self.window.bounds.size)) {
+        SetVirtualAxis(self.controllerAxisX, 0);
+        SetVirtualAxis(self.controllerAxisY, 0);
+        return;
+    }
     CGPoint center = self.stickCenter;
     CGFloat knobRadius = CGRectGetWidth(self.knob.bounds) * 0.5;
     CGFloat radius = self.stickDiameter * 0.5 - knobRadius;
@@ -342,6 +349,7 @@ typedef NS_ENUM(NSInteger, SOHAndroidButtonShape) {
     if (touch != nil) {
         CGPoint point = [touch locationInView:self];
         self.trackingTouch = YES;
+        _lastLook = point;
         if(self.floating) self.stickCenter = point;
         self.base.center = self.stickCenter;
         self.base.hidden = NO;
@@ -357,7 +365,9 @@ typedef NS_ENUM(NSInteger, SOHAndroidButtonShape) {
 }
 
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    [self cancelInput];
+    if (self.trackingTouch && self.controllerAxisX == kAxisRightX)
+        SOHTouchLookMove([touches.anyObject locationInView:self], _lastLook, self.window.bounds.size);
+    [self resetStick];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
@@ -365,6 +375,11 @@ typedef NS_ENUM(NSInteger, SOHAndroidButtonShape) {
 }
 
 - (void)cancelInput {
+    if (self.trackingTouch && self.controllerAxisX == kAxisRightX) TouchFreeLook::input.Clear();
+    [self resetStick];
+}
+
+- (void)resetStick {
     SetVirtualAxis(self.controllerAxisX, 0);
     SetVirtualAxis(self.controllerAxisY, 0);
     self.knob.center =

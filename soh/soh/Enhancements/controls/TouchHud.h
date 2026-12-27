@@ -25,6 +25,7 @@ uint32_t TouchHud_RightStick(int8_t* x, int8_t* y);
 int TouchHud_GetState(void);
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
 int TouchHud_GetStyle(void);
+void TouchHud_TakeSwipe(float* x, float* y);
 #endif
 int TouchHud_GetBindings(int style, int32_t* bindings, int count);
 void TouchHud_SetButton(uint32_t mask, int down);

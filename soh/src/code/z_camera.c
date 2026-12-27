@@ -8,6 +8,7 @@
 
 #include "soh/frame_interpolation.h"
 #include "soh/Enhancements/controls/Mouse.h"
+#include "soh/Enhancements/controls/TouchHud.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 #include "soh/Enhancements/savestate_serialize.h"
 #ifdef __ANDROID__
@@ -1424,13 +1425,13 @@ s32 Camera_Noop(Camera* camera) {
     return true;
 }
 
-s32 SetCameraManual(Camera* camera) {
+static s32 SetCameraManual(Camera* camera, bool swiped) {
     f32 newCamX = -D_8015BD7C->state.input[0].cur.right_stick_x * 10.0f;
     f32 newCamY = D_8015BD7C->state.input[0].cur.right_stick_y * 10.0f;
 
     Mouse_HandleThirdPerson(&newCamX, &newCamY);
 
-    if ((fabsf(newCamX) >= 15.0f || fabsf(newCamY) >= 15.0f
+    if ((swiped || fabsf(newCamX) >= 15.0f || fabsf(newCamY) >= 15.0f
 #ifdef __ANDROID__
          || Ship_Mobile_HasTouchCameraInput()
 #endif
@@ -1451,7 +1452,7 @@ s32 SetCameraManual(Camera* camera) {
     return 0;
 }
 
-s32 Camera_Free(Camera* camera) {
+static s32 Camera_Free(Camera* camera, f32 swipeX, f32 swipeY) {
     Vec3f* eye = &camera->eye;
     Vec3f* at = &camera->at;
     Vec3f* eyeNext = &camera->eyeNext;
@@ -1526,6 +1527,8 @@ s32 Camera_Free(Camera* camera) {
 #endif
     }
 
+    newCamX -= swipeX;
+    newCamY -= swipeY;
     newCamX *= (CVarGetFloat(CVAR_SETTING("FreeLook.CameraSensitivity.X"), 1.0f));
     newCamY *= (CVarGetFloat(CVAR_SETTING("FreeLook.CameraSensitivity.Y"), 1.0f));
 
@@ -1572,9 +1575,23 @@ s32 Camera_Free(Camera* camera) {
     return 1;
 }
 
+// Only camera modes that already support manual control enter here.
+static bool Camera_TryFreeLook(Camera* camera) {
+    if (!CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0)) return false;
+    f32 swipeX = 0.0f, swipeY = 0.0f;
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+    if (camera->thisIdx == CAM_ID_MAIN && camera->play->activeCamera == CAM_ID_MAIN &&
+        camera->status == CAM_STAT_ACTIVE) {
+        TouchHud_TakeSwipe(&swipeX, &swipeY);
+    }
+#endif
+    if (!SetCameraManual(camera, swipeX != 0.0f || swipeY != 0.0f)) return false;
+    Camera_Free(camera, swipeX, swipeY);
+    return true;
+}
+
 s32 Camera_Normal1(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -1819,8 +1836,7 @@ s32 Camera_Normal1(Camera* camera) {
 }
 
 s32 Camera_Normal2(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -1990,8 +2006,7 @@ s32 Camera_Normal2(Camera* camera) {
 
 // riding epona
 s32 Camera_Normal3(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -2354,8 +2369,7 @@ s32 Camera_Parallel0(Camera* camera) {
  * Generic jump, jumping off ledges
  */
 s32 Camera_Jump1(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -2504,8 +2518,7 @@ s32 Camera_Jump1(Camera* camera) {
 
 // Climbing ladders/vines
 s32 Camera_Jump2(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -2691,8 +2704,7 @@ s32 Camera_Jump2(Camera* camera) {
 
 // swimming
 s32 Camera_Jump3(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -3153,8 +3165,7 @@ s32 Camera_Battle3(Camera* camera) {
  * setting value.
  */
 s32 Camera_Battle4(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -4688,8 +4699,7 @@ s32 Camera_Data4(Camera* camera) {
  * Hanging off of a ledge
  */
 s32 Camera_Unique1(Camera* camera) {
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1) {
-        Camera_Free(camera);
+    if (Camera_TryFreeLook(camera)) {
         return 1;
     }
 
@@ -7947,7 +7957,7 @@ s32 Camera_RequestModeImpl(Camera* camera, s16 requestedMode, u8 forceModeChange
         }
 
         // Clear free look if an action is performed that would move the camera (targeting, first person, talking)
-        if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera) == 1 &&
+        if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera, false) == 1 &&
             ((requestedMode >= CAM_MODE_TARGET && requestedMode <= CAM_MODE_BATTLE) ||
              (requestedMode >= CAM_MODE_FIRST_PERSON && requestedMode <= CAM_MODE_CLIMBZ) ||
              requestedMode == CAM_MODE_HANGZ || requestedMode == CAM_MODE_FOLLOWBOOMERANG)) {

@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <CoreText/CoreText.h>
 #include "SOHiOSTouchControls.h"
+#include "SOHTouchFreeLook.h"
 #include "soh/Enhancements/controls/TouchHud.h"
 #include "soh/Enhancements/controls/TouchHudLayout.h"
 #include <atomic>
@@ -55,6 +56,7 @@ UIFont* TouchFont(CGFloat size) {
     TouchHud::Placement _placement,_saved,_gestureStart;
     std::array<int32_t,TouchHud::BindingCount> _bindings;
     std::map<uintptr_t,std::string> _fingers;
+    CGPoint _lastLook;
     std::string _selected,_dragKey;
     uintptr_t _editorFinger;
     int _state,_corner;
@@ -163,6 +165,7 @@ UIFont* TouchFont(CGFloat size) {
     c.dx=(p.x-c.cx)/r;c.dy=(p.y-c.cy)/r;float length=hypot(c.dx,c.dy);
     if(length>1) { c.dx/=length;c.dy/=length; }
     if(c.stick==0)TouchHud_SetStick(lround(c.dx*85),lround(-c.dy*85));
+    else if (SOHTouchLookMove(p, _lastLook, self.bounds.size)) SOHiOS_SetCameraStick(0,0);
     else SOHiOS_SetCameraStick(c.dx,c.dy);
 }
 - (void)startEditing {
@@ -332,6 +335,7 @@ UIFont* TouchFont(CGFloat size) {
         if(chosen->key=="settings"){[self cancelInputs];SOHiOS_RequestMenuToggle();continue;}
         _fingers[(uintptr_t)(__bridge void*)touch]=chosen->key;
         if(chosen->stick>=0) {
+            if (chosen->stick == 1) _lastLook = p;
             if([self floating:*chosen]){chosen->cx=p.x;chosen->cy=p.y;}
             [self moveStick:*chosen point:p];
         } else TouchHud_SetButton(chosen->mask,YES);
@@ -366,7 +370,13 @@ UIFont* TouchFont(CGFloat size) {
             _editorFinger=0;_dragKey.clear();_corner=-1;[self rebuild];
         }
         auto owner=_fingers.find(id);if(owner==_fingers.end())continue;
-        auto c=_layout.find(owner->second);if(c)[self releaseControl:*c];_fingers.erase(owner);
+        auto c = _layout.find(owner->second);
+        if (c && c->stick == 1) {
+            if (cancelled) TouchFreeLook::input.Clear();
+            else SOHTouchLookMove([touch locationInView:self], _lastLook, self.bounds.size);
+        }
+        if (c) [self releaseControl:*c];
+        _fingers.erase(owner);
     }
     [self setNeedsDisplay];
 }

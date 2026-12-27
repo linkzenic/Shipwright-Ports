@@ -989,6 +989,17 @@ public class MainActivity extends SDLActivity{
         if (direction >= 0) nativeMenuNavKey(direction, down);
     }
     native boolean integratedRightStick(int x, int y);
+    private native boolean touchLookDelta(float x, float y);
+    private native void cancelLookDelta();
+    private float lastLookX, lastLookY;
+    void beginLook(float x, float y) { lastLookX = x; lastLookY = y; }
+    boolean moveLook(View view, float x, float y) {
+        View screen = view.getRootView();
+        float edge = Math.max(1, Math.min(screen.getWidth(), screen.getHeight()));
+        float dx = (x - lastLookX) / edge, dy = (y - lastLookY) / edge;
+        beginLook(x, y);
+        return !mIsAiming && touchLookDelta(dx, dy);
+    }
     void integratedLook(float x, float y, boolean active) {
         if (integratedRightStick(active ? Math.round(x*85) : 0, active ? Math.round(-y*85) : 0)) {
             resetRightTouch(); integratedLookHeld = false; return;
@@ -1459,6 +1470,7 @@ public class MainActivity extends SDLActivity{
                         if (rightStickPointerId == MotionEvent.INVALID_POINTER_ID) {
                             int pointerIndex = event.getActionIndex();
                             rightStickPointerId = event.getPointerId(pointerIndex);
+                            beginLook(event.getX(pointerIndex), event.getY(pointerIndex));
                             boolean floating = preferences.getBoolean("touchRightStickFloating", true);
                             rightStickStartX = floating ? event.getX(pointerIndex) : v.getWidth() / 2.0f;
                             rightStickStartY = floating ? event.getY(pointerIndex) : v.getHeight() * .7f;
@@ -1474,6 +1486,11 @@ public class MainActivity extends SDLActivity{
                     case MotionEvent.ACTION_MOVE: {
                         int pointerIndex = event.findPointerIndex(rightStickPointerId);
                         if (pointerIndex >= 0) {
+                            if (moveLook(v, event.getX(pointerIndex), event.getY(pointerIndex))) {
+                                setAxis(ControllerButtons.AXIS_RX, (short) 0);
+                                setAxis(ControllerButtons.AXIS_RY, (short) 0);
+                                return true;
+                            }
                             float deltaX = event.getX(pointerIndex) - rightStickStartX;
                             float deltaY = event.getY(pointerIndex) - rightStickStartY;
                             float maxRadius = dpToPixels(51);
@@ -1509,10 +1526,12 @@ public class MainActivity extends SDLActivity{
                     case MotionEvent.ACTION_POINTER_UP:
                     case MotionEvent.ACTION_UP:
                         if (event.getPointerId(event.getActionIndex()) == rightStickPointerId) {
+                            moveLook(v, event.getX(event.getActionIndex()), event.getY(event.getActionIndex()));
                             resetRightTouch();
                         }
                         return true;
                     case MotionEvent.ACTION_CANCEL:
+                        cancelLookDelta();
                         resetRightTouch();
                         return true;
                     default:

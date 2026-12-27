@@ -899,6 +899,13 @@ void SohMenu::AddMenuSettings() {
                      .ComboMap(touchFaceButtonLayoutMap)
                      .DefaultIndex(0)
                      .Tooltip("Choose ABXY (Nintendo), BAYX (Xbox), or GC Layout touch-button placement."));
+    static const std::map<int32_t, const char*> lookModes = { { 0, "Virtual Stick" }, { 1, "Swipe" } };
+    AddWidget(path, "Touch Free Look", WIDGET_CVAR_COMBOBOX)
+        .CVar(CVAR_SETTING("TouchControls.FreeLookMode"))
+        .RaceDisable(false)
+        .Options(ComboboxOptions().ComboMap(lookModes).DefaultIndex(0).Tooltip(
+            "Requires Free Look. Swipe turns the camera only while your finger moves. "
+            "Virtual Stick keeps turning while held off-center."));
     AddWidget(path, "Floating Left Stick", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_SETTING("TouchControls.FloatingLeftStick"))
         .RaceDisable(false)

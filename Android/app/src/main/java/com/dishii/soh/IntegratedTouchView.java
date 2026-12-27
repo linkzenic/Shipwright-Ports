@@ -273,6 +273,7 @@ final class IntegratedTouchView extends View {
         float length=(float)Math.hypot(c.dx,c.dy);
         if(length>1){c.dx/=length;c.dy/=length;}
         if(c.stick==0) host.integratedTouchStick(Math.round(c.dx*85),Math.round(-c.dy*85));
+        else if (host.moveLook(this, x, y)) host.integratedLook(0,0,false);
         else host.integratedLook(c.dx,c.dy,true);
     }
     private boolean isFloating(Control c) {
@@ -502,13 +503,24 @@ final class IntegratedTouchView extends View {
             if(chosen.key.equals("eye")){cancelInputs();shown=!shown;layoutControls();return true;}
             if(chosen.key.equals("settings")){cancelInputs();host.nativeGamepadBackPressed();return true;}
             chosen.pointer=id;fingers.put(id,chosen);
+            if (chosen.stick == 1) host.beginLook(x, y);
             if(chosen.stick>=0){if(isFloating(chosen)){chosen.cx=x;chosen.cy=y;}move(chosen,x,y);}
             else if((state&1)!=0)host.integratedMenuButton(chosen.mask,true);
             else host.integratedTouchButton(chosen.mask,true);
             invalidate();return true;
         }
         if(action==MotionEvent.ACTION_MOVE){for(int i=0;i<e.getPointerCount();i++){Control c=fingers.get(e.getPointerId(i));if(c!=null&&c.stick>=0)move(c,e.getX(i),e.getY(i));}invalidate();return fingers.size()>0;}
-        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP){Control c=fingers.get(id);if(c!=null){host.integratedMenuButton(c.mask,false);release(c);fingers.remove(id);invalidate();return true;}}
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            Control c = fingers.get(id);
+            if (c != null) {
+                if (c.stick == 1) host.moveLook(this, e.getX(index), e.getY(index));
+                host.integratedMenuButton(c.mask, false);
+                release(c);
+                fingers.remove(id);
+                invalidate();
+                return true;
+            }
+        }
         if(action==MotionEvent.ACTION_CANCEL){cancelInputs();layoutControls();return true;}
         return fingers.size()>0;
     }
