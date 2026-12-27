@@ -1,7 +1,7 @@
 def vulkanShaderc = System.getenv("SOH_VULKAN_SHADERC")
 def buildAsLibrary = project.hasProperty('BUILD_AS_LIBRARY');
 def buildAsApplication = !buildAsLibrary
-def androidAppVersionName = "9.3.3-ports.3"
+def androidAppVersionName = file("../../ports-version.txt").getText("UTF-8").trim()
 def sohConfigFile = (project.findProperty('sohConfigFile') ?: "shipofharkinian.json").toString()
 if (buildAsApplication) {
     apply plugin: 'com.android.application'
@@ -23,7 +23,7 @@ android {
         }
         minSdkVersion 24
         targetSdkVersion 33
-        versionCode 27
+        versionCode 28
         versionName androidAppVersionName
     }
     signingConfigs {

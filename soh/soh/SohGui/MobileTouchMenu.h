@@ -68,7 +68,7 @@ class MobileTouchMenu {
   public:
     static bool classicOnly(const std::string& name) {
         static const std::set<std::string> skip = {
-            "Menu Theme", "Menu Controller Navigation", "Menu Background Opacity", "Cursor Always Visible",
+            "Menu Controller Navigation", "Cursor Always Visible",
             "Search In Sidebar", "Allow background inputs", "Toggle Fullscreen", "Windowed Fullscreen",
             "Popout Bindings Window"
         };
@@ -301,7 +301,7 @@ class MobileTouchMenu {
         dl->AddRect(p, {p.x+half*2,p.y+h}, IM_COL32(220,235,255,90), u*.23f);
         float x = p.x + (on ? half : 0);
         dl->AddRectFilled({x+2,p.y+2}, {x+half-2,p.y+h-2},
-                          on ? IM_COL32(31,99,204,255) : IM_COL32(220,235,255,48), u*.18f);
+                          on ? ImGui::GetColorU32(ImGuiCol_Button) : IM_COL32(220,235,255,48), u*.18f);
         label("OFF", {p.x,p.y+h/2}, half, u*.68f, on ? IM_COL32(220,235,255,120) : white, true);
         label("ON", {p.x+half,p.y+h/2}, half, u*.68f, on ? white : IM_COL32(220,235,255,120), true);
     }
@@ -577,7 +577,8 @@ class MobileTouchMenu {
         const float unit = ImGui::GetFontSize();
         ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
         ImGui::SetNextWindowSize({viewport->WorkSize.x * 0.9167f, viewport->WorkSize.y * 0.898f});
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(6,19,59,255));
+        // The gradient is the only background layer, including at 0% opacity.
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0,0,0,0));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {unit * 0.28f, unit * 0.32f});
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, unit*.55f);
         const bool visible = ImGui::Begin("SOH Settings##Mobile", nullptr,

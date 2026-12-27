@@ -165,7 +165,7 @@ void Menu::UpdateElement() {
     auto deck = Ship::Context::GetRawInstance()->GetControlDeck();
     if (deck && IsVisible() && MobileMenuPreference::Enabled()) {
         deck->BlockGameInput(mobileMenuBlock);
-        menuThemeIndex = UIWidgets::Colors::LightBlue;
+        menuThemeIndex = SohGui::MobileMenuPalette::widgetTheme();
         return;
     }
     if (deck) deck->UnblockGameInput(mobileMenuBlock);

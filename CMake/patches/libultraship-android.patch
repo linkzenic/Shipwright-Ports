@@ -659,7 +659,18 @@ index 1f9279bd..6208ea93 100644
  
      const std::shared_ptr<Window> wnd = Context::GetRawInstance()->GetWindow();
      const std::shared_ptr<Config> conf = Context::GetRawInstance()->GetConfig();
-@@ -226,17 +252,24 @@ void Gui::DrawMenu() {
+@@ -203,5 +229,10 @@ void Gui::DrawMenu() {
+     const ImGuiViewport* viewport = ImGui::GetMainViewport();
++#ifdef __ANDROID__
++    // SDL can briefly report a zero-sized drawable while Android recreates its surface.
++    // Wait for a real viewport before creating the dock, so its layout can recover next frame.
++    if (!(viewport->Size.x > 0.0f && viewport->Size.y > 0.0f)) return;
++#endif
+     ImGui::SetNextWindowPos(viewport->WorkPos);
+     ImGui::SetNextWindowSize(ImVec2((int)wnd->GetWidth(), (int)wnd->GetHeight()));
+     ImGui::SetNextWindowViewport(viewport->ID);
+     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+@@ -226,17 +257,24 @@ void Gui::DrawMenu() {
  
      ImGui::DockSpace(dockId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None | ImGuiDockNodeFlags_NoDockingInCentralNode);
  

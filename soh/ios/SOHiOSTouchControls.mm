@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "SOHiOSTouchControls.h"
+#include "SOHUpdateCheck.h"
 #include "soh/Enhancements/controls/TouchHud.h"
 
 namespace {
@@ -900,6 +901,7 @@ void SOHiOS_SetTouchControlsMenuVisible(int visible) {
     bool menuVisible = visible != 0;
     if(sTouchControlsMenuVisible.exchange(menuVisible)==menuVisible)return;
     dispatch_async(dispatch_get_main_queue(), ^{
+        SOHSetUpdateMenuVisible(menuVisible);
         ApplyTouchControlsState();
     });
 }

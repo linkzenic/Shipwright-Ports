@@ -141,6 +141,15 @@ list(APPEND soh__ ${CMAKE_CURRENT_SOURCE_DIR}/soh/Enhancements/speechsynthesizer
 
 if(CMAKE_SYSTEM_NAME MATCHES "iOS|tvOS")
     list(APPEND soh__ ${CMAKE_CURRENT_SOURCE_DIR}/ios/SOHiCloudSync.mm)
+    list(APPEND soh__ ${CMAKE_CURRENT_SOURCE_DIR}/ios/SOHUpdateCheck.mm)
+    set(ports_version_file "${CMAKE_CURRENT_SOURCE_DIR}/../ports-version.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ports_version_file}")
+    file(STRINGS "${ports_version_file}" SOH_PORTS_VERSION LIMIT_COUNT 1)
+    if(NOT SOH_PORTS_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+-ports[.][1-9][0-9]*$")
+        message(FATAL_ERROR "Invalid ports-version.txt")
+    endif()
+    set_source_files_properties(ios/SOHUpdateCheck.mm PROPERTIES
+        COMPILE_DEFINITIONS "SOH_PORTS_VERSION=\"${SOH_PORTS_VERSION}\"")
     list(APPEND soh__ ${CMAKE_CURRENT_SOURCE_DIR}/ios/SOHSaveBridgeSync.mm)
     list(APPEND soh__ ${CMAKE_CURRENT_SOURCE_DIR}/ios/SOHSharedSaveFiles.mm)
     list(APPEND soh__ ${CMAKE_CURRENT_SOURCE_DIR}/ios/SOHNearbySync.mm)

@@ -54,6 +54,7 @@ extern "C" {
 
 #include "soh/SohGui/TVControllerRows.h"
 #include "soh/SohGui/MobileSettingsRows.h"
+#include "soh/SohGui/MobileMenuPalette.h"
 namespace {
 using namespace SohTV;
 
@@ -78,8 +79,9 @@ static UIColor* tvPaper() {
 static UIColor* tvTrim() {
     return UIColor.whiteColor;
 }
-static UIColor* tvActiveBlue() {
-    return [UIColor colorWithRed:0.12 green:0.39 blue:0.80 alpha:1.0];
+static UIColor* tvAccent() {
+    const auto c = SohGui::MobileMenuPalette::current().accent;
+    return [UIColor colorWithRed:c.x green:c.y blue:c.z alpha:1.0];
 }
 static UIColor* tvWarnAmber() {
     return [UIColor colorWithRed:0.98 green:0.68 blue:0.36 alpha:1.0];
@@ -502,7 +504,7 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
                 std::vector<RowItem> rows;
                 appendSidebarWidgets(rows, m, "Settings", "General", "GENERAL", {}, {
                     "Use tvOS Menu",
-                    "Menu Theme", "Menu Background Opacity", "Menu Scale",
+                    "Menu Scale",
                     "Menu Controller Navigation", "Allow background inputs", "Cursor Always Visible",
                     "Search In Sidebar", "Search Input Autofocus", "Open App Files Folder",
                     "Change Data Folder", "Sync Saves with iCloud",
@@ -784,8 +786,12 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
     (void)rect;
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    // Navy to royal blue
-    const CGFloat vals[] = { 0.025, 0.075, 0.23, 1.0,  0.045, 0.23, 0.55, 1.0 };
+    const auto palette = SohGui::MobileMenuPalette::current();
+    const auto& top = palette.top;
+    const auto& bottom = palette.bottom;
+    // Only the settings panel is translucent; modal cards stay opaque.
+    const CGFloat alpha = self.opaque ? 1.0 : top.w;
+    const CGFloat vals[] = { top.x, top.y, top.z, alpha, bottom.x, bottom.y, bottom.z, alpha };
     CGGradientRef grad = CGGradientCreateWithColorComponents(cs, vals, nullptr, 2);
     CGContextDrawLinearGradient(ctx, grad, CGPointZero, CGPointMake(0, self.bounds.size.height), 0);
     CGGradientRelease(grad);
@@ -827,7 +833,7 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
 - (void)setOn:(BOOL)on {
     self.offLabel.backgroundColor = !on ? [tvPaper() colorWithAlphaComponent:0.18] : UIColor.clearColor;
     self.offLabel.textColor = !on ? tvPaper() : [tvPaper() colorWithAlphaComponent:0.38];
-    self.onLabel.backgroundColor = on ? tvActiveBlue() : UIColor.clearColor;
+    self.onLabel.backgroundColor = on ? tvAccent() : UIColor.clearColor;
     self.onLabel.textColor = on ? UIColor.whiteColor : [tvPaper() colorWithAlphaComponent:0.38];
 }
 @end
@@ -980,9 +986,10 @@ static SOHTVSettingsHost* g_host_vc = nil;
 - (void)loadView {
     self.controllerUserInteractionEnabled = NO;
     self.view = [SOHSettingsView new];
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.64];
 
     self.panel = [SOHMenuBackdrop new];
+    self.panel.opaque = NO;
+    self.panel.backgroundColor = UIColor.clearColor;
     self.panel.layer.cornerRadius = 18;
     self.panel.clipsToBounds = YES;
     self.panel.layer.borderWidth = 2;
@@ -1225,6 +1232,9 @@ static SOHTVSettingsHost* g_host_vc = nil;
         }
     }
 
+    self.view.backgroundColor = SohGui::MobileMenuPalette::followsClassic()
+        ? UIColor.clearColor : [UIColor colorWithWhite:0 alpha:0.64];
+    [self.panel setNeedsDisplay];
     [self styleTabs];
     [self.leftTable reloadData];
     [self updateDetailPane];
@@ -2338,6 +2348,7 @@ static SOHTVModalHost* g_modal_vc = nil;
     self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.74];
 
     self.card = [SOHMenuBackdrop new];
+    self.card.opaque = YES;
     self.card.layer.cornerRadius = 22;
     self.card.clipsToBounds = YES;
     self.card.layer.borderWidth = 2.5;

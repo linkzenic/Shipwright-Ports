@@ -1,6 +1,7 @@
 #pragma once
 
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+#include "MobileMenuPalette.h"
 #include <algorithm>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -11,6 +12,7 @@ namespace SohGui {
 class MobileDialog {
     ImFont* font;
     float previousScale;
+    MobileMenuPalette palette = MobileMenuPalette::current();
 
   public:
     explicit MobileDialog(ImFont* preferred, bool settings = false) : font(preferred ? preferred : ImGui::GetFont()), previousScale(font->Scale) {
@@ -21,18 +23,18 @@ class MobileDialog {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(unit, unit * 0.8f));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(unit * 0.5f, unit * 0.4f));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(unit * 0.6f, unit * 0.75f));
-        // Match SOHMenuBackdrop and the confirmation card in SOHTVOSSettingsMenu.
-        const ImVec4 navy(0.025f, 0.075f, 0.23f, 1.0f);
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, navy);
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, navy);
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, navy);
+        // Keep confirmation dialogs opaque even when the settings panel is transparent.
+        if (!settings) palette.top.w = palette.bottom.w = 1.f;
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, palette.top);
+        ImGui::PushStyleColor(ImGuiCol_TitleBg, palette.top);
+        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, palette.top);
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(234, 244, 255, 255));
         ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(255, 255, 255, 204));
-        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(31, 99, 204, 255));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(41, 117, 224, 255));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(18, 65, 151, 255));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(6, 19, 59, 190));
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, IM_COL32(31, 99, 204, 255));
+        ImGui::PushStyleColor(ImGuiCol_Button, palette.accent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImLerp(palette.accent, ImVec4(1,1,1,1), .12f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(palette.bottom.x, palette.bottom.y, palette.bottom.z, 1.f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(palette.top.x, palette.top.y, palette.top.z, .75f));
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, palette.accent);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, unit * 0.65f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, std::max(1.0f, unit * 0.075f));
@@ -49,13 +51,13 @@ class MobileDialog {
         const float inset = window->WindowBorderSize;
         const ImVec2 top(window->Pos.x + inset, window->Pos.y + window->TitleBarHeight);
         const ImVec2 bottom(window->Pos.x + window->Size.x - inset, window->Pos.y + window->Size.y - inset);
-        if (bottom.y <= top.y) return;
+        if (palette.top.w == 0.f || bottom.y <= top.y) return;
         draw->PushClipRectFullScreen();
         const int start = draw->VtxBuffer.Size;
         draw->AddRectFilled(top, bottom, ImGui::GetColorU32(ImGuiCol_PopupBg),
                             window->WindowRounding - inset, window->TitleBarHeight > 0 ? ImDrawFlags_RoundCornersBottom : ImDrawFlags_RoundCornersAll);
         ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, top,
-            ImVec2(top.x, bottom.y), IM_COL32(6, 19, 59, 255), IM_COL32(11, 59, 140, 255));
+            ImVec2(top.x, bottom.y), ImGui::GetColorU32(palette.top), ImGui::GetColorU32(palette.bottom));
         draw->PopClipRect();
     }
 

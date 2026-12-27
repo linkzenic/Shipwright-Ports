@@ -33,3 +33,25 @@ On-device upgrade checks should also confirm that an unchanged extractor file
 and the user's ROM archive retain their timestamps and checksums after both a
 code-only update and a support-archive refresh. Test in the separate preview app
 before replacing the released application.
+
+## In-app updates
+
+Set `JSON_JAR` to a local org.json JAR (the Android Gradle dependency cache also
+contains one). From the repository root:
+
+```sh
+mkdir -p build/setup-tests
+javac -cp "$JSON_JAR" -d build/setup-tests \
+  Android/app/src/main/java/com/dishii/soh/AndroidRelease.java \
+  Android/app/src/main/java/com/dishii/soh/UpdateTransfer.java \
+  tests/android_setup/AppUpdateTest.java
+java -cp "build/setup-tests:$JSON_JAR" com.dishii.soh.AppUpdateTest
+```
+
+For a debug-only check, start the isolated Android preview with the boolean
+intent extra `soh_update_preview=true`. It checks the live stable release as
+9.3.3-ports.2, verifies the download against the installed standard app's signer,
+then deletes it without starting the installer. Test Not now, Cancel during
+download, and a complete download on separate launches. Use
+`soh_update_current=true` instead to compare against the real build version.
+Both switches are ignored in release builds.

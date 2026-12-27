@@ -82,6 +82,9 @@ graphs/
 
 # Build results
 [Dd]ebug/
+!Android/app/src/debug/
+Android/app/src/debug/*
+!Android/app/src/debug/AndroidManifest.xml
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/

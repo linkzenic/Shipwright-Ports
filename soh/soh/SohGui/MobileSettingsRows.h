@@ -29,29 +29,34 @@ static std::vector<RowItem> buildInstalledModsRows(bool refresh = true) {
     const auto& enabled = ModMenu_GetEnabled();
     const auto& disabled = ModMenu_GetDisabled();
 
-    for (size_t idx = 0; idx < enabled.size(); ++idx) {
-        const auto& file = enabled[idx];
+    // Classic displays last-loaded first. Reverse only the view, never the saved archive order.
+    for (size_t row = 0; row < enabled.size(); ++row) {
+        const auto& file = enabled[enabled.size() - 1 - row];
         RowItem r;
         r.key = "native/mod/en/" + file;
         r.group = "ENABLED MODS";
         r.title = file;
         r.kind = RowKind::ActionList;
-        r.subtitle = "Enabled  •  Load Order #" + std::to_string(idx + 1);
-        r.tooltip = "Enabled mod archive (priority #" + std::to_string(idx + 1) +
-                    " of " + std::to_string(enabled.size()) +
-                    "). Select to disable or reorder load priority. Relaunch Ship of Harkinian after changing archives.";
+#ifdef __TVOS__
+        r.subtitle = "Enabled  •  Priority #" + std::to_string(row + 1);
+#else
+        // U+00B7 is in the touch menu's Latin-1 atlas; U+2022 renders as '?'.
+        r.subtitle = "Enabled  ·  Priority #" + std::to_string(row + 1);
+#endif
+        r.tooltip = "Mods higher in the list override those below them. Priority #1 is highest. "
+                    "Restart Ship of Harkinian to apply changes.";
         r.symbol = "puzzlepiece.extension";
 
-        if (idx > 0) {
+        if (row > 0) {
             r.actionOptions.push_back({
-                "Move Earlier in Load Order", false, true, false, "", "", "",
-                [file]() { ModMenu_MoveEnabled(file, -1); }
+                "Move Up", false, true, false, "", "", "",
+                [file]() { ModMenu_MoveEnabled(file, 1); }
             });
         }
-        if (idx + 1 < enabled.size()) {
+        if (row + 1 < enabled.size()) {
             r.actionOptions.push_back({
-                "Move Later in Load Order", false, true, false, "", "", "",
-                [file]() { ModMenu_MoveEnabled(file, 1); }
+                "Move Down", false, true, false, "", "", "",
+                [file]() { ModMenu_MoveEnabled(file, -1); }
             });
         }
         r.actionOptions.push_back({

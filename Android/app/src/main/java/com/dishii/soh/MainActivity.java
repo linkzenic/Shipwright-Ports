@@ -105,6 +105,21 @@ public class MainActivity extends SDLActivity{
     private AlertDialog setupProgressDialog;
     private boolean awaitingStorageSettings;
     private boolean startupComplete;
+    private final AppUpdate updates = new AppUpdate(this);
+
+    public void endUpdateNoticeFromNative() {
+        runOnUiThread(updates::endNotice);
+    }
+
+    public void checkForUpdatesFromNative() {
+        runOnUiThread(updates::check);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) updates.showPending();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -859,6 +874,7 @@ public class MainActivity extends SDLActivity{
 
     @Override
     protected void onDestroy() {
+        updates.close();
         if (dualScreen != null) dualScreen.pause();
         activitySetupGate.close();
         dismissSetupProgressDialog();
@@ -867,6 +883,7 @@ public class MainActivity extends SDLActivity{
 
     @Override
     protected void onPause() {
+        updates.pause();
         if (dualScreen != null) dualScreen.pause();
         if (controllerMotion != null) controllerMotion.pause();
         if (integratedTouchView != null) integratedTouchView.suspend();
@@ -878,6 +895,7 @@ public class MainActivity extends SDLActivity{
     @Override
     protected void onResume() {
         super.onResume();
+        updates.resume();
         if (controllerMotion == null) controllerMotion = new ControllerMotion(this);
         controllerMotion.resume();
         if (integratedTouchView != null) integratedTouchView.resume();
@@ -1114,6 +1132,7 @@ public class MainActivity extends SDLActivity{
                 cancel.recycle();
             }
             touchControlsMenuVisible = visible;
+            updates.setMenuVisible(visible);
             applyTouchControlsVisibility();
         });
     }

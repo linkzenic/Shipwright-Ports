@@ -1,5 +1,8 @@
 #include "SohMenu.h"
 #include "MobileMenuPreference.h"
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+#include "MobileMenuPalette.h"
+#endif
 #include "soh/Enhancements/controls/DualScreen.h"
 #include "soh/Notification/Notification.h"
 #include "soh/Enhancements/enhancementTypes.h"
@@ -358,8 +361,30 @@ void SohMenu::AddMenuSettings() {
         })
         .Options(CheckboxOptions().Tooltip("Turn on to use the Apple TV menu instead of the Classic SOH menu."));
 #endif
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+    const auto usingNewMenu = [] {
+#ifdef __TVOS__
+        return !SOHTVOSSettings_ShouldUseClassicMenu();
+#else
+        return MobileMenuPreference::Enabled();
+#endif
+    };
+    AddWidget(path, "Follow Classic Colors", WIDGET_CVAR_CHECKBOX)
+        .CVar(SohGui::MobileMenuPalette::FollowKey)
+        .RaceDisable(false)
+        .PreFunc([usingNewMenu](WidgetInfo& info) { info.isHidden = !usingNewMenu(); })
+        .Options(CheckboxOptions().DefaultValue(false).Tooltip(
+            "Use the Classic menu's theme and background opacity. Turn off to restore the blue menu without changing your saved colors."));
+    const auto classicAppearance = [usingNewMenu](WidgetInfo& info) {
+        info.options->disabled = usingNewMenu() && !SohGui::MobileMenuPalette::followsClassic();
+        if (info.options->disabled) info.options->disabledTooltip = "Turn on Follow Classic Colors to change this setting.";
+    };
+#endif
     AddWidget(path, "Menu Theme", WIDGET_CVAR_COMBOBOX)
         .CVar(CVAR_SETTING("Menu.Theme"))
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+        .PreFunc(classicAppearance)
+#endif
         .RaceDisable(false)
         .Options(ComboboxOptions()
                      .Tooltip("Changes the Theme of the Menu Widgets.")
@@ -386,6 +411,9 @@ void SohMenu::AddMenuSettings() {
                      .DefaultValue(1));
     AddWidget(path, "Menu Background Opacity", WIDGET_CVAR_SLIDER_FLOAT)
         .CVar(CVAR_SETTING("Menu.BackgroundOpacity"))
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+        .PreFunc(classicAppearance)
+#endif
         .RaceDisable(false)
         .Options(FloatSliderOptions().DefaultValue(0.85f).IsPercentage().Tooltip(
             "Sets the opacity of the background of the port menu."));
@@ -420,7 +448,20 @@ void SohMenu::AddMenuSettings() {
     AddWidget(path, "Reset Button Combination:", WIDGET_CVAR_BTN_SELECTOR)
         .CVar("gSettings.ResetBtn")
         .Options(BtnSelectorOptions().DefaultValue(BTN_CUSTOM_MODIFIER2));
-#if defined(__ANDROID__)
+#if defined(__IOS__) || defined(__TVOS__)
+    AddWidget(path, "Check for Updates on Launch", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_SETTING("CheckForUpdates"))
+        .RaceDisable(false)
+        .Options(CheckboxOptions().DefaultValue(true).Tooltip(
+            "Show available GitHub updates until file selection. "
+            "No updates are downloaded or installed."));
+#elif defined(__ANDROID__)
+    AddWidget(path, "Check for Updates on Launch", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_SETTING("CheckForUpdates"))
+        .RaceDisable(false)
+        .Options(CheckboxOptions().DefaultValue(true).Tooltip(
+            "Check GitHub for a newer Android release when starting the game. Downloads and installation require confirmation. "
+            "This does not change automatic updates in other apps."));
     AddWidget(path, "Current Data Folder", WIDGET_CUSTOM).CustomFunction([](WidgetInfo& info) {
         std::string dataFolderPath = Ship::Context::GetAppDirectoryPath();
         ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.7f), "Current Data Folder");
