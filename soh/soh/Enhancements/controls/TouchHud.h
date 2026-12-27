@@ -23,6 +23,9 @@ int TouchHud_SetRightStick(int x, int y);
 uint32_t TouchHud_RightStick(int8_t* x, int8_t* y);
 // Platform-neutral interface used by Android JNI and the native Apple overlay.
 int TouchHud_GetState(void);
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+int TouchHud_GetStyle(void);
+#endif
 int TouchHud_GetBindings(int style, int32_t* bindings, int count);
 void TouchHud_SetButton(uint32_t mask, int down);
 void TouchHud_SetStick(int x, int y);

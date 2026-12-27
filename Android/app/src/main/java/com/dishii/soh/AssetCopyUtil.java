@@ -1,7 +1,5 @@
 package com.dishii.soh;
 
-import android.content.Context;
-import android.content.res.AssetManager;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -10,68 +8,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 public class AssetCopyUtil {
-
-    public static void copyAssetsToExternal(Context context, String assetsFolderPath, String externalFolderPath) throws IOException {
-        AssetManager assetManager = context.getAssets();
-        copyAssets(assetManager, assetsFolderPath, externalFolderPath,
-                assetManager.list(assetsFolderPath), new byte[64 * 1024]);
-    }
-
-    private static void copyAssets(AssetManager assetManager, String assetsFolderPath,
-                                   String externalFolderPath, String[] assetFiles, byte[] buffer) throws IOException {
-        if (assetFiles == null) throw new IOException("Unable to list bundled assets: " + assetsFolderPath);
-
-        for (String assetFile : assetFiles) {
-            String assetPath = assetsFolderPath + File.separator + assetFile;
-            String externalPath = externalFolderPath + File.separator + assetFile;
-
-            String[] children = assetManager.list(assetPath);
-            if (children != null && children.length > 0) {
-                // It's a directory
-                // Check if the directory exists in the external storage
-                File externalDir = new File(externalPath);
-                if (!externalDir.exists() && !externalDir.mkdirs()) {
-                    throw new IOException("Failed to create asset directory: " + externalDir.getAbsolutePath());
-                }
-
-                // Recursively copy contents of the directory
-                copyAssets(assetManager, assetPath, externalPath, children, buffer);
-            } else {
-                // It's a file
-                File externalFile = new File(externalPath);
-                if (!externalFile.exists()) {
-                    // Check if the file exists in the external storage
-                    InputStream in = null;
-                    OutputStream out = null;
-
-                    try {
-                        in = assetManager.open(assetPath);
-                        File parentDir = externalFile.getParentFile();
-                        if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs()) {
-                            throw new IOException("Failed to create asset parent directory: " + parentDir.getAbsolutePath());
-                        }
-                        out = new FileOutputStream(externalFile);
-
-                        int read;
-                        while ((read = in.read(buffer)) != -1) {
-                            out.write(buffer, 0, read);
-                        }
-
-                    } catch (IOException e) {
-                        throw new IOException("Copying APK asset " + assetPath + " to " + externalPath + ": " +
-                                e.getMessage(), e);
-                    } finally {
-                        if (in != null) {
-                            in.close();
-                        }
-                        if (out != null) {
-                            out.close();
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     public static void copyDirectory(File sourceDir, File targetDir) throws IOException {
         if (!targetDir.exists() && !targetDir.mkdirs()) {
@@ -120,6 +56,9 @@ public class AssetCopyUtil {
         }
 
         for (File file : files) {
+            // Per-ROM support now lives in private scratch space, not the user data folder.
+            if (file.getName().equals("assets") || file.getName().equals(".android_extractor_version") ||
+                    file.getName().equals(".android_support_files_version")) continue;
             File dest = new File(targetDir, file.getName());
             if (file.isDirectory()) {
                 copyDirectoryNoOverwrite(file, dest);

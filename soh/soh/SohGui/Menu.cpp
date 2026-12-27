@@ -11,6 +11,10 @@
 #include "soh/Enhancements/speedrun/Speedrun.h"
 #include "soh/OTRGlobals.h"
 #include "SohModals.h"
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+#include "MobileMenuPreference.h"
+#include "MobileTouchMenu.h"
+#endif
 
 extern "C" {
 #include "z64.h"
@@ -156,6 +160,16 @@ void Menu::InitElement() {
 }
 
 void Menu::UpdateElement() {
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+    constexpr int mobileMenuBlock = 0x534F484D;
+    auto deck = Ship::Context::GetRawInstance()->GetControlDeck();
+    if (deck && IsVisible() && MobileMenuPreference::Enabled()) {
+        deck->BlockGameInput(mobileMenuBlock);
+        menuThemeIndex = UIWidgets::Colors::LightBlue;
+        return;
+    }
+    if (deck) deck->UnblockGameInput(mobileMenuBlock);
+#endif
     menuThemeIndex = static_cast<UIWidgets::Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), defaultThemeIndex));
 }
 
@@ -222,6 +236,12 @@ uint32_t Menu::DrawSearchResults(std::string& menuSearchText) {
                 for (size_t i = 0; i < sidebar.columnWidgets.size(); i++) {
                     auto& column = sidebar.columnWidgets.at(i);
                     for (auto& info : column) {
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+                        if (MobileMenuPreference::Enabled() &&
+                            (MobileTouchMenu::classicOnly(info.name) ||
+                             info.name == "I promise I have read the warning" ||
+                             info.name == "I understand, enable save states")) continue;
+#endif
                         if (info.type == WIDGET_SEARCH || info.type == WIDGET_SEPARATOR ||
                             info.type == WIDGET_SEPARATOR_TEXT || info.isHidden || info.hideInSearch) {
                             continue;
@@ -504,7 +524,15 @@ void Menu::MenuDrawItem(WidgetInfo& widget, UIWidgets::Colors menuThemeIndex) {
             case WIDGET_BUTTON: {
                 auto options = std::static_pointer_cast<UIWidgets::ButtonOptions>(widget.options);
                 options->color = menuThemeIndex;
-                if (UIWidgets::Button(widget.name.c_str(), *options)) {
+                auto display = *options;
+#ifdef __ANDROID__
+                if (display.size.x > 0 && MobileMenuPreference::Enabled()) {
+                    const float minimum = ImGui::CalcTextSize(widget.name.c_str(), nullptr, true).x +
+                                          2 * (display.padding.x + ImGui::GetStyle().FrameBorderSize);
+                    display.size.x = std::max(display.size.x, minimum);
+                }
+#endif
+                if (UIWidgets::Button(widget.name.c_str(), display)) {
                     if (widget.callback != nullptr) {
                         widget.callback(widget);
                     }
@@ -623,6 +651,14 @@ void Menu::DrawElement() {
 
     raceDisableActive = CVarGetInteger(CVAR_SETTING("DisableChanges"), 0);
 
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+    if (MobileMenuPreference::Enabled()) {
+        static MobileTouchMenu settings;
+        auto search = searchSidebarEntry.columnWidgets.front().front();
+        settings.draw(*this, search);
+        return;
+    }
+#endif
     windowHeight = ImGui::GetMainViewport()->WorkSize.y;
     windowWidth = ImGui::GetMainViewport()->WorkSize.x;
     auto windowFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;

@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -51,7 +52,10 @@ extern "C" {
 #include "variables.h"
 }
 
+#include "soh/SohGui/TVControllerRows.h"
+#include "soh/SohGui/MobileSettingsRows.h"
 namespace {
+using namespace SohTV;
 
 enum class SOHSettingsInput {
     Toggle,
@@ -82,215 +86,6 @@ static UIColor* tvWarnAmber() {
 }
 
 // Clean ImGui "##..." suffixes and trailing printf formats like ": %d %%" from SOH widget names.
-static std::string cleanWidgetLabel(const std::string& raw) {
-    std::string s = raw;
-    if (auto pos = s.find("##"); pos != std::string::npos) {
-        s.erase(pos);
-    }
-    // Strip trailing printf placeholders such as ": %d %%", ": %.1f", ": %d"
-    if (auto pct = s.find('%'); pct != std::string::npos) {
-        size_t cut = pct;
-        while (cut > 0 && (s[cut - 1] == ' ' || s[cut - 1] == ':')) {
-            --cut;
-        }
-        s.erase(cut);
-    }
-    while (!s.empty() && (s.back() == ' ' || s.back() == ':')) {
-        s.pop_back();
-    }
-    // Strip FontAwesome private-use glyphs if any appear at the start
-    while (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF) {
-        s.erase(0, 3);
-        while (!s.empty() && s.front() == ' ') {
-            s.erase(0, 1);
-        }
-    }
-    return s;
-}
-
-static std::string formatSliderFloat(float value, const UIWidgets::FloatSliderOptions& opts) {
-    char buf[96] = {};
-    const float displayVal = opts.isPercentage ? (value * 100.0f) : value;
-    const char* fmt = (opts.format && opts.format[0]) ? opts.format : (opts.isPercentage ? "%.0f%%" : "%.2f");
-    std::snprintf(buf, sizeof(buf), fmt, displayVal);
-    return std::string(buf);
-}
-
-static std::string formatSliderInt(int32_t value, const UIWidgets::IntSliderOptions& opts, const std::string& rawName) {
-    char buf[96] = {};
-    if (opts.format && opts.format[0]) {
-        std::snprintf(buf, sizeof(buf), opts.format, value);
-    } else if (rawName.find("%%") != std::string::npos) {
-        std::snprintf(buf, sizeof(buf), "%d%%", value);
-    } else {
-        std::snprintf(buf, sizeof(buf), "%d", value);
-    }
-    return std::string(buf);
-}
-
-static std::string formatBtnMask(int32_t mask) {
-    if (mask == 0) return "None";
-    struct BitLabel {
-        uint32_t bit;
-        const char* label;
-    };
-    static const BitLabel kBits[] = {
-        { BTN_A, "A" },       { BTN_B, "B" },       { BTN_Z, "Z" },       { BTN_START, "Start" },
-        { BTN_DUP, "D-Up" },  { BTN_DDOWN, "D-Down" }, { BTN_DLEFT, "D-Left" }, { BTN_DRIGHT, "D-Right" },
-        { BTN_L, "L" },       { BTN_R, "R" },       { BTN_CUP, "C-Up" },  { BTN_CDOWN, "C-Down" },
-        { BTN_CLEFT, "C-Left" }, { BTN_CRIGHT, "C-Right" },
-        { BTN_CUSTOM_MODIFIER1, "Mod 1" }, { BTN_CUSTOM_MODIFIER2, "Mod 2" },
-    };
-    std::string out;
-    for (const auto& b : kBits) {
-        if ((static_cast<uint32_t>(mask) & b.bit) != 0) {
-            if (!out.empty()) out += " + ";
-            out += b.label;
-        }
-    }
-    return out.empty() ? std::to_string(mask) : out;
-}
-
-static bool isOverlayToggleWindow(const std::string& windowName) {
-    // Only non-interactive HUD overlays are ever toggled from tvOS Settings;
-    // interactive ImGui popup windows are never opened on Apple TV.
-    static const std::set<std::string> kOverlays = {
-        "Input Viewer",
-        "Item Tracker",
-        "Entrance Tracker",
-        "Check Tracker",
-        "Hint Tracker",
-        "Additional Timers",
-    };
-    return kOverlays.count(windowName) > 0;
-}
-
-static void saveCVars() {
-    auto ctx = Ship::Context::GetRawInstance();
-    if (ctx && ctx->GetWindow() && ctx->GetWindow()->GetGui()) {
-        ctx->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
-    }
-}
-
-// Unified row model for the left pane
-enum class RowKind {
-    BoolToggle,
-    ComboChoice,
-    IntSlider,
-    FloatSlider,
-    Action,
-    ActionList,
-    Info,
-    WindowToggle,
-};
-
-struct ActionOption {
-    std::string label;
-    bool destructive = false;
-    bool keepDetailOpen = false;
-    bool requiresConfirm = false;
-    std::string confirmTitle;
-    std::string confirmBody;
-    std::string confirmButton;
-    std::function<void()> onSelect;
-};
-
-struct RowItem {
-    std::string key;
-    std::string group;
-    std::string title;
-    std::string subtitle;
-    std::string tooltip;
-    std::string symbol;
-    RowKind kind = RowKind::Info;
-    bool disabled = false;
-    std::string disabledReason;
-    bool boolValue = false;
-
-    // Combo choices
-    std::vector<int32_t> choiceKeys;
-    std::vector<std::string> choiceLabels;
-    int selectedChoiceIndex = 0;
-
-    // Right-pane multi-action list (e.g. Controller Binding edit / Mod load order)
-    std::vector<ActionOption> actionOptions;
-
-    // Int slider
-    int32_t intValue = 0;
-    int32_t intMin = 0;
-    int32_t intMax = 100;
-    int32_t intStep = 1;
-    int32_t intDefault = 0;
-    std::function<std::string(int32_t)> intFormatter;
-
-    // Float slider
-    float floatValue = 0.0f;
-    float floatMin = 0.0f;
-    float floatMax = 1.0f;
-    float floatStep = 0.05f;
-    float floatDefault = 1.0f;
-    bool floatIsPercent = false;
-    std::function<std::string(float)> floatFormatter;
-
-    // Confirm prompt for destructive/major actions
-    bool requiresConfirm = false;
-    std::string confirmTitle;
-    std::string confirmBody;
-    std::string confirmButton;
-
-    // Callbacks
-    std::function<void(bool)> onToggle;
-    std::function<void(int)> onChoose;
-    std::function<void(int32_t)> onSetInt;
-    std::function<void(float)> onSetFloat;
-    std::function<void()> onAction;
-};
-
-struct SubTabDef {
-    std::string title;
-    std::string symbol;
-    std::function<std::vector<RowItem>(Ship::Menu*)> builder;
-    bool liveRefresh = false;
-};
-
-struct TopTabDef {
-    std::string shortLabel;
-    std::string fullTitle;
-    std::string symbol;
-    std::vector<SubTabDef> subTabs;
-};
-
-static std::string symbolForRow(const std::string& group, const std::string& title, RowKind kind) {
-    auto has = [](const std::string& hay, const char* needle) {
-        std::string lo = hay;
-        std::transform(lo.begin(), lo.end(), lo.begin(), ::tolower);
-        return lo.find(needle) != std::string::npos;
-    };
-    if (has(title, "fps") || has(title, "refresh") || has(title, "vsync")) return "gauge.medium";
-    if (has(title, "resolution") || has(title, "msaa") || has(title, "anti-aliasing") || has(title, "texture") || has(title, "renderer")) return "tv";
-    if (has(title, "volume") || has(title, "music") || has(title, "sfx") || has(title, "fanfare") || has(title, "audio") || has(title, "mute")) return "speaker.wave.2";
-    if (has(title, "icloud")) return "icloud";
-    if (has(title, "transfer") || has(title, "server") || has(title, "network") || has(title, "anchor") || has(title, "crowd") || has(title, "sail")) return "network";
-    if (has(title, "save") || has(title, "incoming")) return "externaldrive";
-    if (has(title, "controller") || has(title, "binding") || has(title, "input") || has(title, "gyro") || has(title, "rumble") || has(title, "d-pad") || has(title, "stick")) return "gamecontroller";
-    if (has(title, "camera") || has(title, "free look")) return "video";
-    if (has(title, "hud") || has(title, "notification") || has(title, "timer")) return "rectangle.inset.filled";
-    if (has(title, "infinite") || has(group, "infinite")) return "infinity";
-    if (has(title, "cheat") || has(title, "moon jump") || has(title, "no clip") || has(title, "beta quest")) return "sparkles";
-    if (has(title, "mod") || has(title, "alternate assets")) return "puzzlepiece.extension";
-    if (has(title, "cosmetic") || has(title, "color") || has(title, "theme")) return "paintpalette";
-    if (has(title, "preset")) return "slider.horizontal.3";
-    if (has(title, "random") || has(title, "seed") || has(title, "tracker") || has(title, "plando") || has(title, "spoiler")) return "shuffle";
-    if (has(title, "reset") || has(title, "clear")) return "arrow.counterclockwise";
-    if (has(title, "language") || has(title, "translate")) return "globe";
-    if (has(title, "warp") || has(title, "boot")) return "location";
-    if (has(title, "debug") || has(title, "console") || has(title, "viewer") || has(title, "log")) return "wrench.and.screwdriver";
-    if (has(title, "classic")) return "macwindow";
-    if (has(title, "heart") || has(title, "damage") || has(title, "health")) return "heart";
-    if (has(title, "time") || has(title, "day") || has(title, "night") || has(title, "speed") || has(title, "skip")) return "clock";
-    if (kind == RowKind::Action) return "bolt.circle";
-    return "slider.horizontal.3";
-}
 
 // Global bridge state
 static Ship::Menu* g_soh_menu = nullptr;
@@ -298,394 +93,7 @@ static std::atomic<bool> g_open{ false };
 static std::atomic<bool> g_capturing_input{ false };
 static std::atomic<bool> g_close_requested{ false };
 static std::atomic<bool> g_classic_requested{ false };
-static uint8_t g_selected_port = 0;
-static std::function<void(const std::string& label, std::function<bool()> pollFn)> g_begin_capture;
 
-// Extract live RowItems directly from a SOH Menu SidebarEntry (preserving all tooltips, callbacks, preFuncs, and disabled reasons!).
-static void appendSidebarWidgets(std::vector<RowItem>& out,
-                                 Ship::Menu* menu,
-                                 const std::string& headerName,
-                                 const std::string& sidebarName,
-                                 const std::string& defaultGroup = "",
-                                 const std::set<std::string>& onlyGroups = {},
-                                 const std::set<std::string>& skipNames = {}) {
-    if (!menu) return;
-    auto& entries = menu->GetMenuEntries();
-    auto hIt = entries.find(headerName);
-    if (hIt == entries.end()) return;
-    auto sIt = hIt->second.sidebars.find(sidebarName);
-    if (sIt == hIt->second.sidebars.end()) return;
-
-    // Run registered menu update functions for this section/sidebar if any
-    if (MenuInit::GetUpdateFuncs().contains(headerName) &&
-        MenuInit::GetUpdateFuncs()[headerName].contains(sidebarName)) {
-        for (auto& fn : MenuInit::GetUpdateFuncs()[headerName][sidebarName]) {
-            fn();
-        }
-    }
-
-    auto& disabledMap = menu->GetDisabledMap();
-    const bool raceLock = CVarGetInteger(CVAR_SETTING("DisableChanges"), 0) != 0;
-
-    for (size_t col = 0; col < sIt->second.columnWidgets.size(); ++col) {
-        std::string currentGroup = defaultGroup;
-        auto& colWidgets = sIt->second.columnWidgets[col];
-        for (size_t idx = 0; idx < colWidgets.size(); ++idx) {
-            WidgetInfo& w = colWidgets[idx];
-
-            // Evaluate preFunc for dynamic visibility/disabling/dynamic comboMap updates
-            w.ResetDisables();
-            if (w.preFunc != nullptr) {
-                w.preFunc(w);
-            }
-            if (w.isHidden) continue;
-
-            if (w.type == WIDGET_SEPARATOR_TEXT) {
-                currentGroup = cleanWidgetLabel(w.name);
-                continue;
-            }
-            if (w.type == WIDGET_SEPARATOR || w.type == WIDGET_SEARCH || w.type == WIDGET_CUSTOM ||
-                w.type == WIDGET_INPUT || w.type == WIDGET_CVAR_INPUT || w.type == WIDGET_CVAR_COLOR_PICKER ||
-                w.type == WIDGET_COLOR_PICKER) {
-                continue;
-            }
-
-            if (!onlyGroups.empty() && onlyGroups.count(currentGroup) == 0) {
-                continue;
-            }
-
-            std::string label = cleanWidgetLabel(w.name);
-            if (label.empty() || skipNames.count(label) > 0 || skipNames.count(w.name) > 0) {
-                continue;
-            }
-
-            // Build disabled state & reason
-            bool isDisabled = w.options ? w.options->disabled : false;
-            std::string disabledReason = (w.options && !w.options->disabledTooltip.empty()) ? w.options->disabledTooltip : "";
-            if (!w.activeDisables.empty()) {
-                isDisabled = true;
-                std::string reasons = "Unavailable because:";
-                for (auto opt : w.activeDisables) {
-                    if (disabledMap.contains(opt)) {
-                        reasons += "\n• ";
-                        reasons += disabledMap.at(opt).reason;
-                    }
-                }
-                disabledReason = reasons;
-            }
-            if (w.raceDisable && raceLock) {
-                isDisabled = true;
-                disabledReason = "Disabled while Race Lockout is active.";
-            }
-
-            RowItem item;
-            item.key = headerName + "/" + sidebarName + "/" + std::to_string(col) + "/" + std::to_string(idx) + "/" + w.name;
-            item.group = currentGroup;
-            std::transform(item.group.begin(), item.group.end(), item.group.begin(), ::toupper);
-            item.title = label;
-            item.tooltip = (w.options && !w.options->tooltip.empty()) ? w.options->tooltip : "";
-            item.disabled = isDisabled;
-            item.disabledReason = disabledReason;
-
-            WidgetInfo* wPtr = &w;
-
-            switch (w.type) {
-                case WIDGET_CVAR_CHECKBOX: {
-                    if (!w.cVar) continue;
-                    auto opts = std::static_pointer_cast<UIWidgets::CheckboxOptions>(w.options);
-                    bool cur = CVarGetInteger(w.cVar, opts->defaultValue ? 1 : 0) != 0;
-                    item.kind = RowKind::BoolToggle;
-                    item.boolValue = cur;
-                    item.subtitle = cur ? "On" : "Off";
-                    item.onToggle = [wPtr](bool val) {
-                        CVarSetInteger(wPtr->cVar, val ? 1 : 0);
-                        saveCVars();
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_CHECKBOX: {
-                    bool* ptr = std::holds_alternative<bool*>(w.valuePointer) ? std::get<bool*>(w.valuePointer) : nullptr;
-                    if (!ptr) continue;
-                    item.kind = RowKind::BoolToggle;
-                    item.boolValue = *ptr;
-                    item.subtitle = *ptr ? "On" : "Off";
-                    item.onToggle = [wPtr, ptr](bool val) {
-                        *ptr = val;
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_CVAR_COMBOBOX: {
-                    if (!w.cVar) continue;
-                    auto opts = std::static_pointer_cast<UIWidgets::ComboboxOptions>(w.options);
-                    if (opts->comboMap.empty()) continue;
-                    int32_t cur = CVarGetInteger(w.cVar, static_cast<int32_t>(opts->defaultIndex));
-                    item.kind = RowKind::ComboChoice;
-                    int selIdx = 0;
-                    int i = 0;
-                    for (const auto& [k, v] : opts->comboMap) {
-                        item.choiceKeys.push_back(k);
-                        item.choiceLabels.push_back(v ? v : "");
-                        if (k == cur) selIdx = i;
-                        ++i;
-                    }
-                    item.selectedChoiceIndex = selIdx;
-                    item.subtitle = item.choiceLabels[selIdx];
-                    item.onChoose = [wPtr, keys = item.choiceKeys](int chosenIdx) {
-                        if (chosenIdx < 0 || chosenIdx >= static_cast<int>(keys.size())) return;
-                        CVarSetInteger(wPtr->cVar, keys[chosenIdx]);
-                        saveCVars();
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_COMBOBOX: {
-                    int32_t* ptr = std::holds_alternative<int32_t*>(w.valuePointer) ? std::get<int32_t*>(w.valuePointer) : nullptr;
-                    auto opts = std::static_pointer_cast<UIWidgets::ComboboxOptions>(w.options);
-                    if (!ptr || opts->comboMap.empty()) continue;
-                    int32_t cur = *ptr;
-                    item.kind = RowKind::ComboChoice;
-                    int selIdx = 0;
-                    int i = 0;
-                    for (const auto& [k, v] : opts->comboMap) {
-                        item.choiceKeys.push_back(k);
-                        item.choiceLabels.push_back(v ? v : "");
-                        if (k == cur) selIdx = i;
-                        ++i;
-                    }
-                    item.selectedChoiceIndex = selIdx;
-                    item.subtitle = item.choiceLabels[selIdx];
-                    item.onChoose = [wPtr, ptr, keys = item.choiceKeys](int chosenIdx) {
-                        if (chosenIdx < 0 || chosenIdx >= static_cast<int>(keys.size())) return;
-                        *ptr = keys[chosenIdx];
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_AUDIO_BACKEND: {
-                    const auto& bmap = menu->GetAvailableAudioBackendsMap();
-                    if (bmap.size() <= 1) continue;
-                    auto cur = Ship::Context::GetRawInstance()->GetAudio()->GetCurrentAudioBackend();
-                    item.kind = RowKind::ComboChoice;
-                    item.tooltip = "Sets the audio API used by the game. Requires a relaunch to take effect.";
-                    int selIdx = 0, i = 0;
-                    for (const auto& [k, v] : bmap) {
-                        item.choiceKeys.push_back(static_cast<int32_t>(k));
-                        item.choiceLabels.push_back(v ? v : "");
-                        if (k == cur) selIdx = i;
-                        ++i;
-                    }
-                    item.selectedChoiceIndex = selIdx;
-                    item.subtitle = item.choiceLabels[selIdx];
-                    item.onChoose = [keys = item.choiceKeys](int chosenIdx) {
-                        if (chosenIdx < 0 || chosenIdx >= static_cast<int>(keys.size())) return;
-                        Ship::Context::GetRawInstance()->GetAudio()->SetCurrentAudioBackend(
-                            static_cast<Ship::AudioBackend>(keys[chosenIdx]));
-                    };
-                } break;
-
-                case WIDGET_VIDEO_BACKEND: {
-                    const auto& bmap = menu->GetAvailableWindowBackendsMap();
-                    if (bmap.size() <= 1) continue;
-                    auto cur = menu->GetConfigWindowBackend();
-                    item.kind = RowKind::ComboChoice;
-                    item.tooltip = "Sets the renderer API used by the game. Requires a relaunch to take effect.";
-                    int selIdx = 0, i = 0;
-                    for (const auto& [k, v] : bmap) {
-                        item.choiceKeys.push_back(static_cast<int32_t>(k));
-                        item.choiceLabels.push_back(v ? v : "");
-                        if (k == cur) selIdx = i;
-                        ++i;
-                    }
-                    item.selectedChoiceIndex = selIdx;
-                    item.subtitle = item.choiceLabels[selIdx];
-                    item.onChoose = [menu, keys = item.choiceKeys](int chosenIdx) {
-                        if (chosenIdx < 0 || chosenIdx >= static_cast<int>(keys.size())) return;
-                        menu->SetConfigWindowBackend(static_cast<Fast::WindowBackend>(keys[chosenIdx]));
-                    };
-                } break;
-
-                case WIDGET_CVAR_SLIDER_INT: {
-                    if (!w.cVar) continue;
-                    auto opts = std::static_pointer_cast<UIWidgets::IntSliderOptions>(w.options);
-                    int32_t cur = CVarGetInteger(w.cVar, opts->defaultValue);
-                    item.kind = RowKind::IntSlider;
-                    item.intValue = cur;
-                    item.intMin = opts->min;
-                    item.intMax = opts->max;
-                    item.intStep = std::max<int32_t>(1, opts->step);
-                    item.intDefault = opts->defaultValue;
-                    std::string rawName = w.name;
-                    item.intFormatter = [opts, rawName](int32_t v) { return formatSliderInt(v, *opts, rawName); };
-                    item.subtitle = item.intFormatter(cur);
-                    item.onSetInt = [wPtr, opts](int32_t v) {
-                        if (opts->clamp) v = std::clamp(v, opts->min, opts->max);
-                        CVarSetInteger(wPtr->cVar, v);
-                        saveCVars();
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_SLIDER_INT: {
-                    int32_t* ptr = std::holds_alternative<int32_t*>(w.valuePointer) ? std::get<int32_t*>(w.valuePointer) : nullptr;
-                    if (!ptr) continue;
-                    auto opts = std::static_pointer_cast<UIWidgets::IntSliderOptions>(w.options);
-                    item.kind = RowKind::IntSlider;
-                    item.intValue = *ptr;
-                    item.intMin = opts->min;
-                    item.intMax = opts->max;
-                    item.intStep = std::max<int32_t>(1, opts->step);
-                    item.intDefault = opts->defaultValue;
-                    std::string rawName = w.name;
-                    item.intFormatter = [opts, rawName](int32_t v) { return formatSliderInt(v, *opts, rawName); };
-                    item.subtitle = item.intFormatter(*ptr);
-                    item.onSetInt = [wPtr, ptr, opts](int32_t v) {
-                        if (opts->clamp) v = std::clamp(v, opts->min, opts->max);
-                        *ptr = v;
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_CVAR_SLIDER_FLOAT: {
-                    if (!w.cVar) continue;
-                    auto opts = std::static_pointer_cast<UIWidgets::FloatSliderOptions>(w.options);
-                    float cur = CVarGetFloat(w.cVar, opts->defaultValue);
-                    item.kind = RowKind::FloatSlider;
-                    item.floatValue = cur;
-                    item.floatMin = opts->min;
-                    item.floatMax = opts->max;
-                    item.floatStep = (opts->step > 0.0f) ? opts->step : (opts->isPercentage ? 0.05f : 0.1f);
-                    item.floatDefault = opts->defaultValue;
-                    item.floatIsPercent = opts->isPercentage;
-                    item.floatFormatter = [opts](float v) { return formatSliderFloat(v, *opts); };
-                    item.subtitle = item.floatFormatter(cur);
-                    item.onSetFloat = [wPtr, opts](float v) {
-                        if (opts->clamp) v = std::clamp(v, opts->min, opts->max);
-                        CVarSetFloat(wPtr->cVar, v);
-                        saveCVars();
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_SLIDER_FLOAT: {
-                    float* ptr = std::holds_alternative<float*>(w.valuePointer) ? std::get<float*>(w.valuePointer) : nullptr;
-                    if (!ptr) continue;
-                    auto opts = std::static_pointer_cast<UIWidgets::FloatSliderOptions>(w.options);
-                    item.kind = RowKind::FloatSlider;
-                    item.floatValue = *ptr;
-                    item.floatMin = opts->min;
-                    item.floatMax = opts->max;
-                    item.floatStep = (opts->step > 0.0f) ? opts->step : (opts->isPercentage ? 0.05f : 0.1f);
-                    item.floatDefault = opts->defaultValue;
-                    item.floatIsPercent = opts->isPercentage;
-                    item.floatFormatter = [opts](float v) { return formatSliderFloat(v, *opts); };
-                    item.subtitle = item.floatFormatter(*ptr);
-                    item.onSetFloat = [wPtr, ptr, opts](float v) {
-                        if (opts->clamp) v = std::clamp(v, opts->min, opts->max);
-                        *ptr = v;
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_CVAR_BTN_SELECTOR: {
-                    if (!w.cVar) continue;
-                    auto opts = std::static_pointer_cast<UIWidgets::BtnSelectorOptions>(w.options);
-                    int32_t cur = CVarGetInteger(w.cVar, opts->defaultValue);
-                    struct ComboPreset {
-                        int32_t mask;
-                        const char* label;
-                    };
-                    static const ComboPreset kPresets[] = {
-                        { 0, "None (Disabled)" },
-                        { static_cast<int32_t>(BTN_CUSTOM_MODIFIER2), "Modifier 2" },
-                        { static_cast<int32_t>(BTN_CUSTOM_MODIFIER1), "Modifier 1" },
-                        { static_cast<int32_t>(BTN_L | BTN_R | BTN_START), "L + R + Start" },
-                        { static_cast<int32_t>(BTN_L | BTN_Z | BTN_START), "L + Z + Start" },
-                        { static_cast<int32_t>(BTN_L | BTN_R), "L + R" },
-                        { static_cast<int32_t>(BTN_L), "L" },
-                        { static_cast<int32_t>(BTN_R), "R" },
-                        { static_cast<int32_t>(BTN_Z), "Z" },
-                        { static_cast<int32_t>(BTN_DUP), "D-Up" },
-                        { static_cast<int32_t>(BTN_DDOWN), "D-Down" },
-                        { static_cast<int32_t>(BTN_DLEFT), "D-Left" },
-                        { static_cast<int32_t>(BTN_DRIGHT), "D-Right" },
-                    };
-                    item.kind = RowKind::ComboChoice;
-                    int selIdx = -1;
-                    for (size_t pi = 0; pi < std::size(kPresets); ++pi) {
-                        item.choiceKeys.push_back(kPresets[pi].mask);
-                        item.choiceLabels.push_back(kPresets[pi].label);
-                        if (kPresets[pi].mask == cur) selIdx = static_cast<int>(pi);
-                    }
-                    if (selIdx < 0) {
-                        selIdx = static_cast<int>(item.choiceKeys.size());
-                        item.choiceKeys.push_back(cur);
-                        item.choiceLabels.push_back("Custom (" + formatBtnMask(cur) + ")");
-                    }
-                    item.selectedChoiceIndex = selIdx;
-                    item.subtitle = item.choiceLabels[selIdx];
-                    if (item.tooltip.empty()) {
-                        item.tooltip = "Choose the controller button combination that activates this shortcut.";
-                    }
-                    item.onChoose = [wPtr, keys = item.choiceKeys](int chosenIdx) {
-                        if (chosenIdx < 0 || chosenIdx >= static_cast<int>(keys.size())) return;
-                        CVarSetInteger(wPtr->cVar, keys[chosenIdx]);
-                        saveCVars();
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_BUTTON: {
-                    item.kind = RowKind::Action;
-                    item.subtitle = "Press A to run";
-                    item.onAction = [wPtr]() {
-                        if (wPtr->callback) wPtr->callback(*wPtr);
-                    };
-                } break;
-
-                case WIDGET_WINDOW_BUTTON: {
-                    if (!w.windowName || !w.windowName[0]) continue;
-                    std::string winName = w.windowName;
-                    // Never open floating ImGui popup windows on Apple TV — only toggle safe HUD overlays.
-                    if (!isOverlayToggleWindow(winName)) continue;
-                    auto gui = Ship::Context::GetRawInstance()->GetWindow()->GetGui();
-                    auto win = gui ? gui->GetGuiWindow(winName) : nullptr;
-                    if (!win) continue;
-
-                    item.kind = RowKind::WindowToggle;
-                    item.boolValue = win->IsVisible();
-                    item.subtitle = item.boolValue ? "Shown" : "Hidden";
-                    if (item.title.rfind("Toggle ", 0) == 0) {
-                        item.title = item.title.substr(7);
-                    } else if (item.title.rfind("Popout ", 0) == 0) {
-                        item.title = item.title.substr(7);
-                    }
-                    item.onToggle = [winName](bool val) {
-                        auto g = Ship::Context::GetRawInstance()->GetWindow()->GetGui();
-                        if (auto target = g ? g->GetGuiWindow(winName) : nullptr) {
-                            if (val) target->Show();
-                            else target->Hide();
-                        }
-                    };
-                } break;
-
-                case WIDGET_TEXT: {
-                    // Only show concise status/about text lines, skip giant desktop instructions
-                    if (label.size() > 96) continue;
-                    item.kind = RowKind::Info;
-                    item.subtitle = "";
-                } break;
-
-                default:
-                    continue;
-            }
-
-            item.symbol = symbolForRow(item.group, item.title, item.kind);
-            out.push_back(std::move(item));
-        }
-    }
-}
 
 // Native Controller HUD rows (mirrors DrawControllerHudOptions in ControllerHud.cpp)
 static void appendControllerHudRows(std::vector<RowItem>& out) {
@@ -750,694 +158,6 @@ static void appendControllerHudRows(std::vector<RowItem>& out) {
         };
         out.push_back(std::move(presetRow));
     }
-}
-
-// Native Installed Mods rows (reads/writes ModMenu directly!)
-static std::vector<RowItem> buildInstalledModsRows() {
-    ModMenu_Refresh();
-    std::vector<RowItem> out;
-
-    const bool altAssets = CVarGetInteger(CVAR_SETTING("AltAssets"), 0) != 0;
-    RowItem altRow;
-    altRow.key = "native/mods/altassets";
-    altRow.group = "MOD OPTIONS";
-    altRow.title = "Enable Alternate Assets";
-    altRow.kind = RowKind::BoolToggle;
-    altRow.boolValue = altAssets;
-    altRow.subtitle = altAssets ? "On" : "Off";
-    altRow.tooltip = "Toggles HD texture packs and replacement models provided by enabled .o2r / .otr mods without restarting.";
-    altRow.symbol = "puzzlepiece.extension";
-    altRow.onToggle = [](bool on) {
-        CVarSetInteger(CVAR_SETTING("AltAssets"), on ? 1 : 0);
-        saveCVars();
-    };
-    out.push_back(std::move(altRow));
-
-    const auto& enabled = ModMenu_GetEnabled();
-    const auto& disabled = ModMenu_GetDisabled();
-
-    for (size_t idx = 0; idx < enabled.size(); ++idx) {
-        const auto& file = enabled[idx];
-        RowItem r;
-        r.key = "native/mod/en/" + file;
-        r.group = "ENABLED MODS";
-        r.title = file;
-        r.kind = RowKind::ActionList;
-        r.subtitle = "Enabled  •  Load Order #" + std::to_string(idx + 1);
-        r.tooltip = "Enabled mod archive (priority #" + std::to_string(idx + 1) +
-                    " of " + std::to_string(enabled.size()) +
-                    "). Press A or Right to disable or reorder load priority. Relaunch Ship of Harkinian after changing archives.";
-        r.symbol = "puzzlepiece.extension";
-
-        if (idx > 0) {
-            r.actionOptions.push_back({
-                "Move Earlier in Load Order", false, true, false, "", "", "",
-                [file]() { ModMenu_MoveEnabled(file, -1); }
-            });
-        }
-        if (idx + 1 < enabled.size()) {
-            r.actionOptions.push_back({
-                "Move Later in Load Order", false, true, false, "", "", "",
-                [file]() { ModMenu_MoveEnabled(file, 1); }
-            });
-        }
-        r.actionOptions.push_back({
-            "Disable Mod", true, false, false, "", "", "",
-            [file]() { ModMenu_SetEnabled(file, false); }
-        });
-        out.push_back(std::move(r));
-    }
-
-    for (const auto& file : disabled) {
-        RowItem r;
-        r.key = "native/mod/dis/" + file;
-        r.group = "DISABLED MODS";
-        r.title = file;
-        r.kind = RowKind::BoolToggle;
-        r.boolValue = false;
-        r.subtitle = "Disabled";
-        r.tooltip = "Disabled mod archive. Toggle On to add it to your active load order. Relaunch Ship of Harkinian after enabling new archives.";
-        r.symbol = "puzzlepiece.extension";
-        r.onToggle = [file](bool on) { ModMenu_SetEnabled(file, on); };
-        out.push_back(std::move(r));
-    }
-
-    if (enabled.empty() && disabled.empty()) {
-        RowItem empty;
-        empty.key = "native/mods/empty";
-        empty.group = "INSTALLED MODS";
-        empty.title = "No Mods Installed";
-        empty.kind = RowKind::Info;
-        empty.subtitle = "Upload .o2r or .otr mods via Apple TV File Transfer";
-        empty.tooltip = "Go to SYSTEM → Saves & Transfer and turn on Web Upload Server to upload HD texture packs and mods from any browser on your home network.";
-        empty.symbol = "puzzlepiece.extension";
-        out.push_back(std::move(empty));
-    }
-
-    return out;
-}
-
-// Native Controller Bindings Editor (replaces the desktop ImGui "Configure Controller" popup completely!)
-static std::string describeMappings(const std::vector<std::string>& names) {
-    if (names.empty()) return "Unbound";
-    std::string out;
-    for (size_t i = 0; i < names.size(); ++i) {
-        if (i > 0) out += "  /  ";
-        out += names[i];
-    }
-    return out;
-}
-
-static std::vector<RowItem> buildControllerBindingsRows() {
-    std::vector<RowItem> out;
-    auto ctx = Ship::Context::GetRawInstance();
-    auto deck = ctx ? ctx->GetControlDeck() : nullptr;
-    const bool debugMode = CVarGetInteger(CVAR_DEVELOPER_TOOLS("DebugEnabled"), 0) != 0;
-    const uint8_t maxPorts = debugMode ? 4 : 2;
-    if (g_selected_port >= maxPorts) g_selected_port = 0;
-    const uint8_t port = g_selected_port;
-
-    RowItem portRow;
-    portRow.key = "native/input/port";
-    portRow.group = "ACTIVE PORT";
-    portRow.title = "Controller Port";
-    portRow.kind = RowKind::ComboChoice;
-    portRow.choiceKeys = { 0, 1 };
-    portRow.choiceLabels = { "Port 1 (Link)", "Port 2 (Ivan)" };
-    if (debugMode) {
-        portRow.choiceKeys.push_back(2);
-        portRow.choiceLabels.push_back("Port 3 (Debug)");
-        portRow.choiceKeys.push_back(3);
-        portRow.choiceLabels.push_back("Port 4 (Debug)");
-    }
-    portRow.selectedChoiceIndex = port;
-    portRow.subtitle = portRow.choiceLabels[port];
-    portRow.tooltip = "Select which controller port's bindings you want to view or edit.";
-    portRow.symbol = "gamecontroller";
-    portRow.onChoose = [](int idx) { g_selected_port = static_cast<uint8_t>(std::max(0, idx)); };
-    out.push_back(std::move(portRow));
-
-    auto ctrl = deck ? deck->GetControllerByPort(port) : nullptr;
-    if (!ctrl) {
-        RowItem err;
-        err.key = "native/input/noctrl";
-        err.group = "BINDINGS";
-        err.title = "Controller Port Unavailable";
-        err.kind = RowKind::Info;
-        err.subtitle = "Connect a controller and reopen Settings";
-        err.symbol = "gamecontroller";
-        out.push_back(std::move(err));
-        return out;
-    }
-
-    auto addButtonRow = [&](const char* group, const char* label, CONTROLLERBUTTONS_T bitmask) {
-        auto btn = ctrl->GetButtonByBitmask(bitmask);
-        if (!btn) return;
-
-        auto mappingsMap = btn->GetAllButtonMappings();
-        std::vector<std::pair<std::string, std::string>> entries;
-        for (const auto& [id, m] : mappingsMap) {
-            if (!m) continue;
-            // Skip desktop keyboard/mouse defaults on Apple TV so only gamepad bindings clutter the list
-            if (m->GetPhysicalDeviceType() == Ship::PhysicalDeviceType::Keyboard ||
-                m->GetPhysicalDeviceType() == Ship::PhysicalDeviceType::Mouse) {
-                continue;
-            }
-            std::string name = m->GetPhysicalInputName();
-            if (name.empty()) name = "Gamepad Input";
-            entries.emplace_back(id, name);
-        }
-        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
-
-        std::vector<std::string> names;
-        for (const auto& e : entries) names.push_back(e.second);
-
-        RowItem r;
-        r.key = "native/bind/btn/" + std::to_string(port) + "/" + std::to_string(static_cast<uint64_t>(bitmask));
-        r.group = group;
-        r.title = label;
-        r.kind = RowKind::ActionList;
-        r.subtitle = describeMappings(names);
-        r.tooltip = "Current binding for " + std::string(label) + ": " + r.subtitle +
-                    "\n\nPress A or Right to rebind by pressing any button, trigger, or stick direction on your controller.";
-        r.symbol = "gamecontroller";
-
-        std::string titleStr = label;
-        if (entries.empty()) {
-            r.actionOptions.push_back({
-                "Bind Input (Press Any Controller Button)", false, true, false, "", "", "",
-                [btn, bitmask, titleStr]() {
-                    if (g_begin_capture) {
-                        g_begin_capture(titleStr, [btn, bitmask]() {
-                            return btn->AddOrEditButtonMappingFromRawPress(bitmask, "");
-                        });
-                    }
-                }
-            });
-        } else {
-            std::string firstId = entries[0].first;
-            r.actionOptions.push_back({
-                "Rebind (Replace \"" + entries[0].second + "\")", false, true, false, "", "", "",
-                [btn, bitmask, firstId, titleStr]() {
-                    if (g_begin_capture) {
-                        g_begin_capture(titleStr, [btn, bitmask, firstId]() {
-                            return btn->AddOrEditButtonMappingFromRawPress(bitmask, firstId);
-                        });
-                    }
-                }
-            });
-            r.actionOptions.push_back({
-                "Add Additional Binding", false, true, false, "", "", "",
-                [btn, bitmask, titleStr]() {
-                    if (g_begin_capture) {
-                        g_begin_capture(titleStr, [btn, bitmask]() {
-                            return btn->AddOrEditButtonMappingFromRawPress(bitmask, "");
-                        });
-                    }
-                }
-            });
-            for (const auto& [id, name] : entries) {
-                r.actionOptions.push_back({
-                    "Remove \"" + name + "\"", true, true, false, "", "", "",
-                    [btn, id]() {
-                        btn->ClearButtonMapping(id);
-                        btn->SaveButtonMappingIdsToConfig();
-                        saveCVars();
-                    }
-                });
-            }
-            if (entries.size() > 1) {
-                r.actionOptions.push_back({
-                    "Clear All Bindings for " + titleStr, true, true, false, "", "", "",
-                    [btn]() {
-                        btn->ClearAllButtonMappingsForDeviceType(Ship::PhysicalDeviceType::SDLGamepad);
-                        btn->SaveButtonMappingIdsToConfig();
-                        saveCVars();
-                    }
-                });
-            }
-        }
-        out.push_back(std::move(r));
-    };
-
-    auto addStickDirRow = [&](const char* group, const char* label, Ship::StickIndex stickIdx, Ship::Direction dir) {
-        auto stick = (stickIdx == Ship::LEFT_STICK) ? ctrl->GetLeftStick() : ctrl->GetRightStick();
-        if (!stick) return;
-
-        auto mappingsMap = stick->GetAllAxisDirectionMappingByDirection(dir);
-        std::vector<std::pair<std::string, std::string>> entries;
-        for (const auto& [id, m] : mappingsMap) {
-            if (!m) continue;
-            if (m->GetPhysicalDeviceType() == Ship::PhysicalDeviceType::Keyboard ||
-                m->GetPhysicalDeviceType() == Ship::PhysicalDeviceType::Mouse) {
-                continue;
-            }
-            std::string name = m->GetPhysicalInputName();
-            if (name.empty()) name = "Stick / Button";
-            entries.emplace_back(id, name);
-        }
-        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
-
-        std::vector<std::string> names;
-        for (const auto& e : entries) names.push_back(e.second);
-
-        RowItem r;
-        r.key = "native/bind/stick/" + std::to_string(port) + "/" + std::to_string((int)stickIdx) + "/" + std::to_string((int)dir);
-        r.group = group;
-        r.title = label;
-        r.kind = RowKind::ActionList;
-        r.subtitle = describeMappings(names);
-        r.tooltip = "Current binding for " + std::string(label) + ": " + r.subtitle +
-                    "\n\nPress A or Right to push a stick direction or press a button on your controller.";
-        r.symbol = "gamecontroller";
-
-        std::string titleStr = label;
-        if (entries.empty()) {
-            r.actionOptions.push_back({
-                "Bind Direction (Move Stick or Press Button)", false, true, false, "", "", "",
-                [stick, dir, titleStr]() {
-                    if (g_begin_capture) {
-                        g_begin_capture(titleStr, [stick, dir]() {
-                            return stick->AddOrEditAxisDirectionMappingFromRawPress(dir, "");
-                        });
-                    }
-                }
-            });
-        } else {
-            std::string firstId = entries[0].first;
-            r.actionOptions.push_back({
-                "Rebind (Replace \"" + entries[0].second + "\")", false, true, false, "", "", "",
-                [stick, dir, firstId, titleStr]() {
-                    if (g_begin_capture) {
-                        g_begin_capture(titleStr, [stick, dir, firstId]() {
-                            return stick->AddOrEditAxisDirectionMappingFromRawPress(dir, firstId);
-                        });
-                    }
-                }
-            });
-            r.actionOptions.push_back({
-                "Add Additional Binding", false, true, false, "", "", "",
-                [stick, dir, titleStr]() {
-                    if (g_begin_capture) {
-                        g_begin_capture(titleStr, [stick, dir]() {
-                            return stick->AddOrEditAxisDirectionMappingFromRawPress(dir, "");
-                        });
-                    }
-                }
-            });
-            for (const auto& [id, name] : entries) {
-                r.actionOptions.push_back({
-                    "Remove \"" + name + "\"", true, true, false, "", "", "",
-                    [stick, dir, id]() {
-                        stick->ClearAxisDirectionMapping(dir, id);
-                        stick->SaveAxisDirectionMappingIdsToConfig();
-                        saveCVars();
-                    }
-                });
-            }
-        }
-        out.push_back(std::move(r));
-    };
-
-    // Main N64 buttons
-    addButtonRow("N64 BUTTONS", "A", BTN_A);
-    addButtonRow("N64 BUTTONS", "B", BTN_B);
-    addButtonRow("N64 BUTTONS", "Start", BTN_START);
-    addButtonRow("N64 BUTTONS", "Z", BTN_Z);
-    addButtonRow("N64 BUTTONS", "L", BTN_L);
-    addButtonRow("N64 BUTTONS", "R", BTN_R);
-    addButtonRow("N64 BUTTONS", "C-Up", BTN_CUP);
-    addButtonRow("N64 BUTTONS", "C-Down", BTN_CDOWN);
-    addButtonRow("N64 BUTTONS", "C-Left", BTN_CLEFT);
-    addButtonRow("N64 BUTTONS", "C-Right", BTN_CRIGHT);
-
-    // D-Pad
-    addButtonRow("D-PAD", "D-Pad Up", BTN_DUP);
-    addButtonRow("D-PAD", "D-Pad Down", BTN_DDOWN);
-    addButtonRow("D-PAD", "D-Pad Left", BTN_DLEFT);
-    addButtonRow("D-PAD", "D-Pad Right", BTN_DRIGHT);
-
-    // Analog Sticks
-    addStickDirRow("LEFT ANALOG STICK", "Left Stick Up", Ship::LEFT_STICK, Ship::UP);
-    addStickDirRow("LEFT ANALOG STICK", "Left Stick Down", Ship::LEFT_STICK, Ship::DOWN);
-    addStickDirRow("LEFT ANALOG STICK", "Left Stick Left", Ship::LEFT_STICK, Ship::LEFT);
-    addStickDirRow("LEFT ANALOG STICK", "Left Stick Right", Ship::LEFT_STICK, Ship::RIGHT);
-
-    if (port == 0) {
-        addStickDirRow("RIGHT STICK (CAMERA)", "Right Stick Up", Ship::RIGHT_STICK, Ship::UP);
-        addStickDirRow("RIGHT STICK (CAMERA)", "Right Stick Down", Ship::RIGHT_STICK, Ship::DOWN);
-        addStickDirRow("RIGHT STICK (CAMERA)", "Right Stick Left", Ship::RIGHT_STICK, Ship::LEFT);
-        addStickDirRow("RIGHT STICK (CAMERA)", "Right Stick Right", Ship::RIGHT_STICK, Ship::RIGHT);
-
-        // Modifiers & Custom Ocarina
-        addButtonRow("MODIFIERS & EXTRAS", "Modifier 1", BTN_CUSTOM_MODIFIER1);
-        addButtonRow("MODIFIERS & EXTRAS", "Modifier 2", BTN_CUSTOM_MODIFIER2);
-        addButtonRow("MODIFIERS & EXTRAS", "Manual Jump", BTN_CUSTOM_JUMP);
-        addButtonRow("CUSTOM OCARINA", "Ocarina Note D4", BTN_CUSTOM_OCARINA_NOTE_D4);
-        addButtonRow("CUSTOM OCARINA", "Ocarina Note F4", BTN_CUSTOM_OCARINA_NOTE_F4);
-        addButtonRow("CUSTOM OCARINA", "Ocarina Note A4", BTN_CUSTOM_OCARINA_NOTE_A4);
-        addButtonRow("CUSTOM OCARINA", "Ocarina Note B4", BTN_CUSTOM_OCARINA_NOTE_B4);
-        addButtonRow("CUSTOM OCARINA", "Ocarina Note D5", BTN_CUSTOM_OCARINA_NOTE_D5);
-        addButtonRow("CUSTOM OCARINA", "Disable Ocarina Songs", BTN_CUSTOM_OCARINA_DISABLE_SONGS);
-        addButtonRow("CUSTOM OCARINA", "Ocarina Pitch Up", BTN_CUSTOM_OCARINA_PITCH_UP);
-        addButtonRow("CUSTOM OCARINA", "Ocarina Pitch Down", BTN_CUSTOM_OCARINA_PITCH_DOWN);
-    }
-
-    // Port management actions
-    RowItem resetDef;
-    resetDef.key = "native/bind/reset_defaults/" + std::to_string(port);
-    resetDef.group = "RESET & DEVICES";
-    resetDef.title = "Reset Gamepad Bindings to Defaults";
-    resetDef.kind = RowKind::Action;
-    resetDef.subtitle = "Restores standard gamepad layout for Port " + std::to_string(port + 1);
-    resetDef.tooltip = "Clears custom gamepad bindings on Port " + std::to_string(port + 1) + " and restores Ship of Harkinian's default controller layout.";
-    resetDef.symbol = "arrow.counterclockwise";
-    resetDef.requiresConfirm = true;
-    resetDef.confirmTitle = "Reset Port " + std::to_string(port + 1) + " to Defaults?";
-    resetDef.confirmBody = "This replaces all gamepad button, stick, and rumble bindings on Port " + std::to_string(port + 1) + " with the default controller layout.";
-    resetDef.confirmButton = "Reset Defaults";
-    resetDef.onAction = [ctrl]() {
-        ctrl->ClearAllMappingsForDeviceType(Ship::PhysicalDeviceType::SDLGamepad);
-        ctrl->AddDefaultMappings(Ship::PhysicalDeviceType::SDLGamepad);
-        saveCVars();
-    };
-    out.push_back(std::move(resetDef));
-
-    RowItem clearAll;
-    clearAll.key = "native/bind/clear_all/" + std::to_string(port);
-    clearAll.group = "RESET & DEVICES";
-    clearAll.title = "Clear All Bindings for Port " + std::to_string(port + 1);
-    clearAll.kind = RowKind::Action;
-    clearAll.subtitle = "Unbinds every button and stick on this port";
-    clearAll.tooltip = "Removes all button and stick mappings on Port " + std::to_string(port + 1) + ". You can still navigate this menu and rebind or restore defaults at any time.";
-    clearAll.symbol = "trash";
-    clearAll.requiresConfirm = true;
-    clearAll.confirmTitle = "Clear All Bindings on Port " + std::to_string(port + 1) + "?";
-    clearAll.confirmBody = "All button, stick, rumble, and gyro mappings for Port " + std::to_string(port + 1) + " will be cleared.";
-    clearAll.confirmButton = "Clear All";
-    clearAll.onAction = [ctrl]() {
-        ctrl->ClearAllMappings();
-        saveCVars();
-    };
-    out.push_back(std::move(clearAll));
-
-    RowItem clearDevices;
-    clearDevices.key = "native/bind/clear_devices";
-    clearDevices.group = "RESET & DEVICES";
-    clearDevices.title = "Reset All Controller Devices & Config";
-    clearDevices.kind = RowKind::Action;
-    clearDevices.subtitle = "Re-detects all connected controllers";
-    clearDevices.tooltip = "Erases the entire controllers configuration block across all ports and re-initializes connected controllers with fresh defaults.";
-    clearDevices.symbol = "arrow.counterclockwise";
-    clearDevices.requiresConfirm = true;
-    clearDevices.confirmTitle = "Reset All Controller Config?";
-    clearDevices.confirmBody = "This completely erases all controller bindings and registered devices across every port and re-initializes defaults.";
-    clearDevices.confirmButton = "Reset Config";
-    clearDevices.onAction = []() {
-        auto c = Ship::Context::GetRawInstance();
-        if (c) {
-            c->GetConsoleVariables()->ClearBlock(CVAR_PREFIX_SETTING ".Controllers");
-            uint8_t bits = 0;
-            c->GetControlDeck()->Init(&bits);
-            saveCVars();
-        }
-    };
-    out.push_back(std::move(clearDevices));
-
-    return out;
-}
-
-// Native Sticks, Camera, Rumble & Gyro sub-tab (zero popups, no desktop mouse options!)
-static std::vector<RowItem> buildSticksAndGyroRows() {
-    std::vector<RowItem> out;
-
-    auto addBoolCvar = [&](const char* key, const char* grp, const char* title, const char* cvar, bool defVal, const char* tip, const char* sym) {
-        bool cur = CVarGetInteger(cvar, defVal ? 1 : 0) != 0;
-        RowItem r;
-        r.key = key;
-        r.group = grp;
-        r.title = title;
-        r.kind = RowKind::BoolToggle;
-        r.boolValue = cur;
-        r.subtitle = cur ? "On" : "Off";
-        r.tooltip = tip;
-        r.symbol = sym;
-        r.onToggle = [cvar](bool on) {
-            CVarSetInteger(cvar, on ? 1 : 0);
-            saveCVars();
-        };
-        out.push_back(std::move(r));
-    };
-
-    // Camera & gameplay control options (from SohInputEditorWindow, without Mouse controls)
-    addBoolCvar("native/ctrl/freelook", "CAMERA & GAMEPLAY", "Free Look Camera", CVAR_SETTING("FreeLook.Enabled"), false,
-                "Enables free look camera control on the right stick. Works seamlessly with Controller HUD presets or custom right-stick camera bindings.",
-                "video");
-    addBoolCvar("native/ctrl/dpad_pause", "CAMERA & GAMEPLAY", "D-Pad Support on Pause Screen", CVAR_SETTING("DPadOnPause"), false,
-                "Navigate the pause screen with the D-Pad. If used with D-Pad as Equip Items, hold C-Up to equip instead of navigate.",
-                "gamecontroller");
-    addBoolCvar("native/ctrl/dpad_text", "CAMERA & GAMEPLAY", "D-Pad Support in Text Boxes", CVAR_SETTING("DpadInText"), false,
-                "Navigate choices in text boxes, shops, and file select / name entry screens with the D-Pad.",
-                "gamecontroller");
-    addBoolCvar("native/ctrl/dpad_oca", "CAMERA & GAMEPLAY", "D-Pad Ocarina Playback", CVAR_SETTING("CustomOcarina.Dpad"), false,
-                "Play Ocarina notes using the D-Pad.", "gamecontroller");
-    addBoolCvar("native/ctrl/rstick_oca", "CAMERA & GAMEPLAY", "Right Stick Ocarina Playback", CVAR_SETTING("CustomOcarina.RightStick"), false,
-                "Play Ocarina notes using the Right Analog Stick.", "gamecontroller");
-
-    auto ctx = Ship::Context::GetRawInstance();
-    auto deck = ctx ? ctx->GetControlDeck() : nullptr;
-    const uint8_t port = g_selected_port;
-    auto ctrl = deck ? deck->GetControllerByPort(port) : nullptr;
-    if (!ctrl) return out;
-
-    auto addStickTuning = [&](const char* grp, const char* prefix, std::shared_ptr<Ship::ControllerStick> stick) {
-        if (!stick) return;
-        std::string pfx = prefix;
-
-        RowItem sens;
-        sens.key = "native/stick/" + pfx + "/sens";
-        sens.group = grp;
-        sens.title = pfx + " Sensitivity";
-        sens.kind = RowKind::IntSlider;
-        sens.intValue = stick->GetSensitivityPercentage();
-        sens.intMin = 0;
-        sens.intMax = 200;
-        sens.intStep = 5;
-        sens.intDefault = DEFAULT_STICK_SENSITIVITY_PERCENTAGE;
-        sens.intFormatter = [](int32_t v) { return std::to_string(v) + "%"; };
-        sens.subtitle = sens.intFormatter(sens.intValue);
-        sens.tooltip = "Adjusts " + pfx + " range multiplier (100% is standard N64 range).";
-        sens.symbol = "gamecontroller";
-        sens.onSetInt = [stick](int32_t v) {
-            stick->SetSensitivity(static_cast<uint8_t>(std::clamp(v, 0, 200)));
-            saveCVars();
-        };
-        out.push_back(std::move(sens));
-
-        RowItem dz;
-        dz.key = "native/stick/" + pfx + "/dz";
-        dz.group = grp;
-        dz.title = pfx + " Deadzone";
-        dz.kind = RowKind::IntSlider;
-        dz.intValue = stick->GetDeadzonePercentage();
-        dz.intMin = 0;
-        dz.intMax = 100;
-        dz.intStep = 2;
-        dz.intDefault = DEFAULT_STICK_DEADZONE_PERCENTAGE;
-        dz.intFormatter = [](int32_t v) { return std::to_string(v) + "%"; };
-        dz.subtitle = dz.intFormatter(dz.intValue);
-        dz.tooltip = "Ignores small unintentional stick drift near center (default 20%).";
-        dz.symbol = "gamecontroller";
-        dz.onSetInt = [stick](int32_t v) {
-            stick->SetDeadzone(static_cast<uint8_t>(std::clamp(v, 0, 100)));
-            saveCVars();
-        };
-        out.push_back(std::move(dz));
-
-        RowItem notch;
-        notch.key = "native/stick/" + pfx + "/notch";
-        notch.group = grp;
-        notch.title = pfx + " Notch Snap Angle";
-        notch.kind = RowKind::IntSlider;
-        notch.intValue = stick->GetNotchSnapAngle();
-        notch.intMin = 0;
-        notch.intMax = 45;
-        notch.intStep = 1;
-        notch.intDefault = DEFAULT_NOTCH_SNAP_ANGLE;
-        notch.intFormatter = [](int32_t v) { return v == 0 ? std::string("Off (0°)") : (std::to_string(v) + "°"); };
-        notch.subtitle = notch.intFormatter(notch.intValue);
-        notch.tooltip = "Snaps outer stick directions toward the 8 N64 octagonal gate notches when within this angle.";
-        notch.symbol = "gamecontroller";
-        notch.onSetInt = [stick](int32_t v) {
-            stick->SetNotchSnapAngle(static_cast<uint8_t>(std::clamp(v, 0, 45)));
-            saveCVars();
-        };
-        out.push_back(std::move(notch));
-    };
-
-    addStickTuning("LEFT ANALOG STICK", "Left Stick", ctrl->GetLeftStick());
-    if (port == 0) {
-        addStickTuning("RIGHT STICK (CAMERA)", "Right Stick", ctrl->GetRightStick());
-    }
-
-    // Rumble
-    if (auto rumble = ctrl->GetRumble()) {
-        auto rMap = rumble->GetAllRumbleMappings();
-        std::shared_ptr<Ship::ControllerRumbleMapping> activeRumble = nullptr;
-        for (const auto& [id, m] : rMap) {
-            if (m) { activeRumble = m; break; }
-        }
-        if (activeRumble) {
-            RowItem lowR;
-            lowR.key = "native/rumble/low";
-            lowR.group = "RUMBLE";
-            lowR.title = "Low-Frequency Rumble";
-            lowR.kind = RowKind::IntSlider;
-            lowR.intValue = activeRumble->GetLowFrequencyIntensityPercentage();
-            lowR.intMin = 0;
-            lowR.intMax = 100;
-            lowR.intStep = 5;
-            lowR.intDefault = DEFAULT_LOW_FREQUENCY_RUMBLE_PERCENTAGE;
-            lowR.intFormatter = [](int32_t v) { return std::to_string(v) + "%"; };
-            lowR.subtitle = lowR.intFormatter(lowR.intValue);
-            lowR.tooltip = "Strength of deep rumble motors (0% disables low-frequency rumble).";
-            lowR.symbol = "gamecontroller";
-            lowR.onSetInt = [activeRumble](int32_t v) {
-                activeRumble->SetLowFrequencyIntensity(static_cast<uint8_t>(std::clamp(v, 0, 100)));
-                activeRumble->SaveToConfig();
-                saveCVars();
-            };
-            out.push_back(std::move(lowR));
-
-            RowItem highR;
-            highR.key = "native/rumble/high";
-            highR.group = "RUMBLE";
-            highR.title = "High-Frequency Rumble";
-            highR.kind = RowKind::IntSlider;
-            highR.intValue = activeRumble->GetHighFrequencyIntensityPercentage();
-            highR.intMin = 0;
-            highR.intMax = 100;
-            highR.intStep = 5;
-            highR.intDefault = DEFAULT_HIGH_FREQUENCY_RUMBLE_PERCENTAGE;
-            highR.intFormatter = [](int32_t v) { return std::to_string(v) + "%"; };
-            highR.subtitle = highR.intFormatter(highR.intValue);
-            highR.tooltip = "Strength of high-frequency rumble motors (0% disables high-frequency rumble).";
-            highR.symbol = "gamecontroller";
-            highR.onSetInt = [activeRumble](int32_t v) {
-                activeRumble->SetHighFrequencyIntensity(static_cast<uint8_t>(std::clamp(v, 0, 100)));
-                activeRumble->SaveToConfig();
-                saveCVars();
-            };
-            out.push_back(std::move(highR));
-
-            RowItem testR;
-            testR.key = "native/rumble/test";
-            testR.group = "RUMBLE";
-            testR.title = "Test Rumble";
-            testR.kind = RowKind::Action;
-            testR.subtitle = "Pulse controller vibration";
-            testR.tooltip = "Sends a short rumble pulse to verify controller vibration intensity.";
-            testR.symbol = "bolt.circle";
-            testR.onAction = [activeRumble]() {
-                activeRumble->StartRumble();
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{
-                                   activeRumble->StopRumble();
-                               });
-            };
-            out.push_back(std::move(testR));
-        } else {
-            RowItem addR;
-            addR.key = "native/rumble/enable";
-            addR.group = "RUMBLE";
-            addR.title = "Enable Gamepad Rumble";
-            addR.kind = RowKind::Action;
-            addR.subtitle = "Currently disabled";
-            addR.tooltip = "Restores the default gamepad rumble mapping for this controller port.";
-            addR.symbol = "gamecontroller";
-            addR.onAction = [rumble]() {
-                rumble->AddDefaultMappings(Ship::PhysicalDeviceType::SDLGamepad);
-                saveCVars();
-            };
-            out.push_back(std::move(addR));
-        }
-    }
-
-    // Gyroscope
-    if (auto gyro = ctrl->GetGyro()) {
-        auto gMap = gyro->GetGyroMapping();
-        if (gMap) {
-            RowItem gSens;
-            gSens.key = "native/gyro/sens";
-            gSens.group = "GYROSCOPE";
-            gSens.title = "Gyro Sensitivity";
-            gSens.kind = RowKind::IntSlider;
-            gSens.intValue = gMap->GetSensitivityPercent();
-            gSens.intMin = 0;
-            gSens.intMax = 250;
-            gSens.intStep = 5;
-            gSens.intDefault = GYRO_SENSITIVITY_DEFAULT;
-            gSens.intFormatter = [](int32_t v) { return std::to_string(v) + "%"; };
-            gSens.subtitle = gSens.intFormatter(gSens.intValue);
-            gSens.tooltip = "Adjusts motion aiming sensitivity for controllers with a built-in gyroscope (such as DualSense or Switch Pro).";
-            gSens.symbol = "gamecontroller";
-            gSens.onSetInt = [gMap](int32_t v) {
-                gMap->SetSensitivity(static_cast<uint8_t>(std::clamp(v, 0, 250)));
-                gMap->SaveToConfig();
-                saveCVars();
-            };
-            out.push_back(std::move(gSens));
-
-            RowItem gRecal;
-            gRecal.key = "native/gyro/recal";
-            gRecal.group = "GYROSCOPE";
-            gRecal.title = "Recalibrate Gyroscope";
-            gRecal.kind = RowKind::Action;
-            gRecal.subtitle = "Hold controller steady, then press A";
-            gRecal.tooltip = "Sets the controller's current resting orientation as the neutral gyroscope baseline.";
-            gRecal.symbol = "arrow.counterclockwise";
-            gRecal.onAction = [gMap]() {
-                gMap->Recalibrate();
-                gMap->SaveToConfig();
-                saveCVars();
-            };
-            out.push_back(std::move(gRecal));
-
-            RowItem gClear;
-            gClear.key = "native/gyro/clear";
-            gClear.group = "GYROSCOPE";
-            gClear.title = "Disable Gyroscope Mapping";
-            gClear.kind = RowKind::Action;
-            gClear.subtitle = "Clears active gyro mapping";
-            gClear.tooltip = "Disables motion aiming for this controller port.";
-            gClear.symbol = "trash";
-            gClear.onAction = [gyro]() {
-                gyro->ClearGyroMapping();
-                gyro->SaveGyroMappingIdToConfig();
-                saveCVars();
-            };
-            out.push_back(std::move(gClear));
-        } else {
-            RowItem gBind;
-            gBind.key = "native/gyro/bind";
-            gBind.group = "GYROSCOPE";
-            gBind.title = "Assign Controller Gyroscope";
-            gBind.kind = RowKind::Action;
-            gBind.subtitle = "Not configured";
-            gBind.tooltip = "Press A and then press any button on a gyroscope-capable controller (DualSense, DualShock 4, Switch Pro) to enable motion aiming.";
-            gBind.symbol = "gamecontroller";
-            gBind.onAction = [gyro]() {
-                if (g_begin_capture) {
-                    g_begin_capture("Gyroscope Controller", [gyro]() {
-                        return gyro->SetGyroMappingFromRawPress();
-                    });
-                }
-            };
-            out.push_back(std::move(gBind));
-        }
-    }
-
-    return out;
 }
 
 // Native Input Viewer sub-tab (replaces "Popout Input Viewer Settings" popup completely!)
@@ -1771,7 +491,6 @@ static std::vector<RowItem> buildControlsGuideRows() {
     return out;
 }
 
-// Build the full Apple TV top-tab & sub-tab catalog
 static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
     std::vector<TopTabDef> tabs;
 
@@ -1846,6 +565,7 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
 
                 return rows;
             } },
+            { "Mods", "puzzlepiece.extension", [](Ship::Menu*) { return buildInstalledModsRows(); } },
             { "Saves & Transfer", "icloud", [](Ship::Menu*) {
                 return buildSavesTransferRows();
             }, true },
@@ -2007,14 +727,10 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
         }
     });
 
-    // MODS
+    // EDITOR
     tabs.push_back({
-        "MODS", "MODS & TEXTURE PACKS", "puzzlepiece.extension",
-        {
-            { "Installed Mods", "puzzlepiece.extension", [](Ship::Menu*) {
-                return buildInstalledModsRows();
-            } },
-        }
+        "EDITOR", "SAVE EDITOR", "square.and.pencil",
+        editorTabs()
     });
 
     // RANDO
@@ -2472,6 +1188,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
         NSInteger sub = [self currentSubTabIndex];
         if (sub >= 0 && sub < (NSInteger)tab.subTabs.size()) {
             _rows = tab.subTabs[sub].builder(g_soh_menu);
+            for (auto& row : _rows) normalizeSwitch(row);
         }
     }
 
@@ -2574,7 +1291,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
     } else {
         self.detailValue.textColor = tvTrim();
         if (r->kind == RowKind::BoolToggle || r->kind == RowKind::WindowToggle) {
-            self.detailValue.text = r->boolValue ? @"On" : @"Off";
+            self.detailValue.text = @"";
         } else {
             self.detailValue.text = @(r->subtitle.c_str());
         }
@@ -2585,7 +1302,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
         body = r->disabledReason + (body.empty() ? "" : ("\n\n" + body));
     } else if (body.empty()) {
         if (r->kind == RowKind::BoolToggle || r->kind == RowKind::WindowToggle) {
-            body = "Changes are saved automatically and apply right away.";
+            body = "Controls whether this feature is enabled.";
         } else if (r->kind == RowKind::ComboChoice) {
             body = "Press A or Right to choose from the options below.";
         } else if (r->kind == RowKind::ActionList) {
@@ -2595,10 +1312,10 @@ static SOHTVSettingsHost* g_host_vc = nil;
         }
     }
 
-    if (!r->disabled) {
-        if (r->kind == RowKind::BoolToggle || r->kind == RowKind::WindowToggle) {
-            body += "\n\nLeft: Off  ·  Right: On  ·  A: Toggle";
-        } else if (r->kind == RowKind::ComboChoice) {
+    if (!r->disabled && saveNumber(*r)) {
+        body += "\n\nA: Edit  ·  Left / Right: Adjust  ·  A: Apply  ·  B: Cancel";
+    } else if (!r->disabled) {
+        if (r->kind == RowKind::ComboChoice) {
             body += "\n\nA / Right: Choose below  ·  B: Return";
         } else if (r->kind == RowKind::ActionList) {
             body += "\n\nA / Right: Edit actions below  ·  B: Return";
@@ -2656,9 +1373,10 @@ static SOHTVSettingsHost* g_host_vc = nil;
         self.detailValue.frame = CGRectMake(x, top + 118, rightW, 64);
         self.detailBody.numberOfLines = 0;
         self.detailBody.font = [UIFont systemFontOfSize:23];
-        CGFloat maxBodyH = std::max<CGFloat>(100, bottom - top - 205);
+        CGFloat bodyTop = top + (self.detailValue.text.length == 0 ? 118 : 194);
+        CGFloat maxBodyH = std::max<CGFloat>(100, bottom - bodyTop - 11);
         CGSize fit = [self.detailBody sizeThatFits:CGSizeMake(rightW, maxBodyH)];
-        self.detailBody.frame = CGRectMake(x, top + 194, rightW, std::min(maxBodyH, fit.height));
+        self.detailBody.frame = CGRectMake(x, bodyTop, rightW, std::min(maxBodyH, fit.height));
     }
 
     if (self.captureActive) {
@@ -2667,7 +1385,9 @@ static SOHTVSettingsHost* g_host_vc = nil;
         self.footer.text = @"↑ / ↓: Cancel or Confirm     A: confirm     B: cancel     Minus: close";
     } else if (self.detailActive) {
         const RowItem* r = [self currentRowItem];
-        if (r && (r->kind == RowKind::IntSlider || r->kind == RowKind::FloatSlider)) {
+        if (r && saveNumber(*r)) {
+            self.footer.text = @"Left / Right: adjust     Up / Down: select step     A: apply     B: cancel";
+        } else if (r && (r->kind == RowKind::IntSlider || r->kind == RowKind::FloatSlider)) {
             self.footer.text = @"↑ / ↓: select control     ← / →: adjust     A: apply / reset     B: return to list     Minus: close";
         } else {
             self.footer.text = @"↑ / ↓: choices     A: apply choice     B: return to list     L / R: tabs     Minus: close";
@@ -2689,6 +1409,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
     }
     const RowItem* r = [self currentRowItem];
     if (!r || r->disabled) return 0;
+    if (saveNumber(*r)) return 2;
     if (r->kind == RowKind::ComboChoice) return (NSInteger)r->choiceLabels.size();
     if (r->kind == RowKind::ActionList) return (NSInteger)r->actionOptions.size();
     if (r->kind == RowKind::IntSlider || r->kind == RowKind::FloatSlider) return 3; // Value, Step, Reset
@@ -3037,6 +1758,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
         }
         if (action == SOHSettingsInput::Back) {
             self.detailActive = NO;
+            if (saveNumber(*r)) { [self reloadCatalogAndRows:YES]; return; }
             [self.leftTable reloadData];
             [self updateDetailPane];
             return;
@@ -3096,7 +1818,11 @@ static SOHTVSettingsHost* g_host_vc = nil;
             if (action == SOHSettingsInput::Left || action == SOHSettingsInput::Right) {
                 int dir = (action == SOHSettingsInput::Right) ? 1 : -1;
                 if (self.detailRow == 0) {
-                    [self nudgeSlider:*r direction:dir];
+                    if (saveNumber(*r)) {
+                        auto& draft = _rows[self.selectedRow];
+                        draft.intValue = std::clamp(draft.intValue + dir * [self stepMultiplier], draft.intMin, draft.intMax);
+                        [self.choiceTable reloadData];
+                    } else [self nudgeSlider:*r direction:dir];
                 } else if (self.detailRow == 1) {
                     self.sliderStepLevel = std::clamp<NSInteger>(self.sliderStepLevel + dir, 0, 2);
                     [self.choiceTable reloadData];
@@ -3109,6 +1835,10 @@ static SOHTVSettingsHost* g_host_vc = nil;
                 if (self.detailRow == 1) {
                     self.sliderStepLevel = (self.sliderStepLevel + 1) % 3;
                     [self.choiceTable reloadData];
+                } else if (saveNumber(*r)) {
+                    if (r->intValue != r->intDefault) r->onSetInt(r->intValue);
+                    self.detailActive = NO;
+                    [self reloadCatalogAndRows:YES];
                 } else if (self.detailRow == 2) {
                     if (r->kind == RowKind::IntSlider && r->onSetInt) r->onSetInt(r->intDefault);
                     else if (r->kind == RowKind::FloatSlider && r->onSetFloat) r->onSetFloat(r->floatDefault);
@@ -3151,11 +1881,19 @@ static SOHTVSettingsHost* g_host_vc = nil;
             if (r->kind == RowKind::BoolToggle || r->kind == RowKind::WindowToggle) {
                 bool target = (dir > 0);
                 if (r->boolValue != target && r->onToggle) {
+                    if (target && r->requiresConfirm) { [self beginConfirmForRow:*r]; return; }
                     r->onToggle(target);
                     [self reloadCatalogAndRows:YES];
                 }
             } else if (r->kind == RowKind::IntSlider || r->kind == RowKind::FloatSlider) {
-                [self nudgeSlider:*r direction:dir];
+                if (saveNumber(*r)) {
+                    if (dir > 0) {
+                        self.detailActive = YES;
+                        self.detailRow = 0;
+                        [self.leftTable reloadData];
+                        [self updateDetailPane];
+                    }
+                } else [self nudgeSlider:*r direction:dir];
             } else if ((r->kind == RowKind::ComboChoice || r->kind == RowKind::ActionList) && dir > 0) {
                 self.detailActive = YES;
                 self.detailRow = (r->kind == RowKind::ComboChoice) ? r->selectedChoiceIndex : 0;
@@ -3170,6 +1908,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
             if (!r || r->disabled) return;
             if (r->kind == RowKind::BoolToggle || r->kind == RowKind::WindowToggle) {
                 if (r->onToggle) {
+                    if (!r->boolValue && r->requiresConfirm) { [self beginConfirmForRow:*r]; return; }
                     r->onToggle(!r->boolValue);
                     [self reloadCatalogAndRows:YES];
                 }
@@ -3228,6 +1967,12 @@ static SOHTVSettingsHost* g_host_vc = nil;
 
 - (void)pollControllers {
     if (!g_open.load(std::memory_order_relaxed)) return;
+
+    // A new sub-tab requests a game-thread snapshot. Show it on the next frame
+    // instead of waiting for the periodic live-refresh timer.
+    if (_rows.size() == 1 && _rows.front().key == "save/loading") {
+        [self reloadCatalogAndRows:NO];
+    }
 
     if (self.captureActive) {
         SDL_PumpEvents();
@@ -3363,6 +2108,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
             if (s.confirmActive || s.selectedTab < 0 || s.selectedTab >= (NSInteger)s->_catalog.size()) return;
             const auto& subs = s->_catalog[s.selectedTab].subTabs;
             NSInteger sub = [s currentSubTabIndex];
+            if (s.detailActive && [s currentRowItem] && [s currentRowItem]->key.starts_with("save/")) return;
             if (!subs.empty() && subs[sub].liveRefresh) {
                 [s reloadCatalogAndRows:YES];
             }

@@ -25,6 +25,24 @@ static std::condition_variable androidPickerReady;
 static bool androidPickerPending = false;
 static std::string androidPickedPath;
 
+// Called on the extraction worker only, after ROM validation identifies the target.
+static bool PrepareAndroidExtractor(const std::string& destination, const char* variant) {
+    auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env || env->PushLocalFrame(8) < 0) return false;
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    auto cls = activity ? env->GetObjectClass(activity) : nullptr;
+    auto prepare = cls ? env->GetMethodID(cls, "prepareExtractorAssets", "(Ljava/lang/String;Ljava/lang/String;)Z") : nullptr;
+    auto path = prepare ? env->NewStringUTF(destination.c_str()) : nullptr;
+    auto name = path ? env->NewStringUTF(variant) : nullptr;
+    bool ready = name && env->CallBooleanMethod(activity, prepare, path, name);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        ready = false;
+    }
+    env->PopLocalFrame(nullptr);
+    return ready;
+}
+
 extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_nativeHandleSelectedFile(
     JNIEnv* env, jobject, jstring path) {
     std::lock_guard<std::mutex> lock(androidPickerMutex);
@@ -515,9 +533,16 @@ bool Extractor::ManuallySearchForRom() {
         return false;
     }
 
-    if (!ReadRom()) {
-        return false; // TODO Handle error
+    const bool read = ReadRom();
+#ifdef __ANDROID__
+    // Only the document picker hands us a temporary copy; local ROM scans never use this path.
+    const char* privateRoot = SDL_AndroidGetInternalStoragePath();
+    if (privateRoot && mCurrentRomPath == (std::filesystem::path(privateRoot) / "soh-rom-import.z64").string()) {
+        std::error_code ec;
+        std::filesystem::remove(mCurrentRomPath, ec);
     }
+#endif
+    if (!read) return false;
 
     if (!ValidateRom()) {
         return false;
@@ -751,19 +776,29 @@ bool Extractor::CallTorch(std::string installPath, std::string exportdir, std::a
     exportdir = std::filesystem::absolute(exportdir).string();
     mExtractionError.clear();
     std::error_code ec;
-    *totalExtract = SohTorch::CountAssetFiles(srcDir + "/" + GetTorchVersionDir());
     *extractCount = 0;
-    if (!std::filesystem::is_regular_file(srcDir + "/config.yml", ec) || *totalExtract == 0) {
-        mExtractionError = "E01: Missing extractor files for " + std::string(GetTorchVersionDir()) +
-                           ".\nRestore the app's support files and retry.";
-        return false;
-    }
     std::string tempdir;
     try {
         tempdir = Mkdtemp();
     } catch (const std::exception& error) {
         SPDLOG_ERROR("Temporary extraction directory: {}", error.what());
         mExtractionError = "E02: Cannot create temporary files.\nCheck free space on internal storage.";
+        return false;
+    }
+
+#ifdef __ANDROID__
+    srcDir = tempdir + "/assets";
+    if (!PrepareAndroidExtractor(srcDir, GetTorchVersionDir())) {
+        std::filesystem::remove_all(tempdir, ec);
+        mExtractionError = "E01: Cannot prepare extraction files. Check free space on internal storage and retry.";
+        return false;
+    }
+#endif
+    *totalExtract = SohTorch::CountAssetFiles(srcDir + "/" + GetTorchVersionDir());
+    if (!std::filesystem::is_regular_file(srcDir + "/config.yml", ec) || *totalExtract == 0) {
+        mExtractionError = "E01: Missing extractor files for " + std::string(GetTorchVersionDir()) +
+                           ".\nRestore the app's support files and retry.";
+        std::filesystem::remove_all(tempdir, ec);
         return false;
     }
 

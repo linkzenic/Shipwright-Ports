@@ -135,6 +135,7 @@ static int sAimingGraceFrames = 0;
 #include "soh/config/ConfigUpdaters.h"
 #include "soh/ShipInit.hpp"
 #include "soh/SohGui/SohModals.h"
+#include "soh/SohGui/MobileDialog.h"
 
 #ifdef _MSC_VER
 #define strdup _strdup
@@ -517,11 +518,15 @@ void OTRGlobals::RunExtract(int argc, char* argv[]) {
     OSFatal();
 #endif
 
-#if defined(__IOS__)
-    if (!hasExtractorAssets(installPath)) {
+#if defined(__ANDROID__)
+    // The APK supplies only the selected ROM's files, on demand in CallTorch.
+    constexpr bool missingExtractorAssets = false;
+#elif defined(__IOS__)
+    const bool missingExtractorAssets = !hasExtractorAssets(installPath);
 #else
-    if (!std::filesystem::exists(installPath + "/assets")) {
+    const bool missingExtractorAssets = !std::filesystem::exists(installPath + "/assets");
 #endif
+    if (missingExtractorAssets) {
         SohGui::RegisterPopup("Extractor assets not found",
                               "The extraction resources could not be found in the app bundle.\nPlease reinstall the "
                               "complete IPA and try again.\n\nExiting...",
@@ -907,17 +912,27 @@ void OTRGlobals::RunExtract(int argc, char* argv[]) {
                 ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(color.x, color.y, color.z, 0.6f));
                 ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(color.x, color.y, color.z, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.3f));
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+                SohGui::MobileDialog mobile(fontStandardLargest);
+#endif
                 if (ImGui::BeginPopupModal("ROM Extraction", NULL,
                                            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize |
                                                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
                                                ImGuiWindowFlags_NoSavedSettings)) {
                     float progress = (totalExtract > 0.0f ? (float)extractCount / (float)totalExtract : 0) * 100.0f;
                     auto filename = std::filesystem::path(file).filename().string();
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+                    mobile.drawBackdrop();
+                    const ImVec2 barSize(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight() * 1.5f);
+                    ImGui::TextWrapped("Extracting %s...%s", filename.c_str(),
+#else
+                    const ImVec2 barSize(600.0f, 50.0f);
                     ImGui::Text("Extracting %s...%s", filename.c_str(),
+#endif
                                 roundf(progress) == 100.0f ? " Done. Finishing up." : "");
                     std::string overlay =
                         extractCount > 0 ? spdlog::fmt_lib::format("{:.0f}%", progress) : "Starting Up";
-                    ImGui::ProgressBar(progress / 100.0f, ImVec2(600.0f, 50.0f), overlay.c_str());
+                    ImGui::ProgressBar(progress / 100.0f, barSize, overlay.c_str());
                     ImGui::EndPopup();
                 }
                 ImGui::PopStyleColor(3);

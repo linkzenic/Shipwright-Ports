@@ -1,4 +1,6 @@
 #include "SohModals.h"
+#include "MobileDialog.h"
+#include "soh/OTRGlobals.h"
 #include <imgui.h>
 #include <ship/window/Window.h>
 #include <vector>
@@ -96,32 +98,53 @@ void SohModalWindow::DrawElement() {
             closePopup = false;
         }
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+        SohGui::MobileDialog mobile(OTRGlobals::Instance->fontStandardLargest);
+#endif
         if (ImGui::BeginPopupModal(curModal.title_.c_str(), NULL,
                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize |
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
                                        ImGuiWindowFlags_NoSavedSettings)) {
+            ImVec2 buttonSize;
+            bool inlineButtons = true;
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+            mobile.drawBackdrop();
+            const float width = ImGui::GetContentRegionAvail().x;
+            const float unit = ImGui::GetFontSize();
+            const float half = (width - ImGui::GetStyle().ItemSpacing.x) / 2;
+            inlineButtons = std::max(ImGui::CalcTextSize(curModal.button1_.c_str()).x,
+                                     ImGui::CalcTextSize(curModal.button2_.c_str()).x) + unit < half;
+            buttonSize = ImVec2(curModal.button2_.empty() || !inlineButtons ? width : half, unit * 2.6f);
+            // Keep actions visible even when an error includes a long file path.
+            float height = std::min(ImGui::CalcTextSize(curModal.message_.c_str(), nullptr, false, width).y + 2,
+                                    ImGui::GetMainViewport()->WorkSize.y * 0.36f);
+            ImGui::BeginChild("##message", ImVec2(width, height), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs);
+            ImGui::TextWrapped("%s", curModal.message_.c_str());
+            ImGui::EndChild();
+#else
             ImGui::Text("%s", curModal.message_.c_str());
             UIWidgets::PushStyleButton(THEME_COLOR);
-            if (ImGui::Button(curModal.button1_.c_str())) {
+#endif
+            if (ImGui::Button(curModal.button1_.c_str(), buttonSize)) {
                 if (curModal.button1callback_ != nullptr) {
                     curModal.button1callback_();
                 }
                 ImGui::CloseCurrentPopup();
                 modals.erase(modals.begin());
             }
-            UIWidgets::PopStyleButton();
             if (curModal.button2_ != "") {
-                ImGui::SameLine();
-                UIWidgets::PushStyleButton(THEME_COLOR);
-                if (ImGui::Button(curModal.button2_.c_str())) {
+                if (inlineButtons) ImGui::SameLine();
+                if (ImGui::Button(curModal.button2_.c_str(), buttonSize)) {
                     if (curModal.button2callback_ != nullptr) {
                         curModal.button2callback_();
                     }
                     ImGui::CloseCurrentPopup();
                     modals.erase(modals.begin());
                 }
-                UIWidgets::PopStyleButton();
             }
+#if !defined(__ANDROID__) && (!defined(__IOS__) || defined(__TVOS__))
+            UIWidgets::PopStyleButton();
+#endif
             ImGui::EndPopup();
         }
     }

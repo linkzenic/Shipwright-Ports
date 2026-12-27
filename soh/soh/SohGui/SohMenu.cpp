@@ -3,10 +3,14 @@
 #include <ship/Context.h>
 
 #include "SohMenu.h"
+#include "MobileMenuPreference.h"
 #if defined(__IOS__) && !defined(__TVOS__)
 #include "ios/SOHiOSTouchControls.h"
 #elif defined(__TVOS__)
 #include "ios/SOHTVOSSettingsMenu.h"
+#endif
+#if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
+#include "soh/Enhancements/debugger/TVSaveEditor.h"
 #endif
 
 extern "C" {
@@ -206,10 +210,15 @@ void SohMenu::UpdateElement() {
     }
 #endif
     Ship::Menu::UpdateElement();
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+    TVSave::Tick(IsVisible() && mMenuElementsInitialized && MobileMenuPreference::Enabled());
+#endif
 #if defined(__IOS__) && !defined(__TVOS__)
     SOHiOS_SetTouchControlsMenuVisible(IsVisible());
 #elif defined(__TVOS__)
-    SOHTVOSSettings_SetOpen(IsVisible() && mMenuElementsInitialized && !SOHTVOSSettings_ShouldUseClassicMenu());
+    const bool native = IsVisible() && mMenuElementsInitialized && !SOHTVOSSettings_ShouldUseClassicMenu();
+    SOHTVOSSettings_SetOpen(native);
+    TVSave::Tick(native);
     SOHTVOSSettings_SyncInputBlock();
 #endif
 }

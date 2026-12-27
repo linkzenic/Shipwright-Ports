@@ -2838,3 +2838,7 @@ void SaveEditorWindow::InitElement() {
     gui->LoadGuiTexture("ROCS_FEATHER", gRocsFeatherTex, "", ImVec4(1, 1, 1, 1));
     gui->LoadGuiTexture("RG_ROCS_FEATHER_PICKER", gRocsFeatherTex, "", ImVec4(1, 1, 1, 1));
 }
+
+#if defined(__TVOS__) || defined(__IOS__) || defined(__ANDROID__)
+#include "TVSaveEditor.inc"
+#endif

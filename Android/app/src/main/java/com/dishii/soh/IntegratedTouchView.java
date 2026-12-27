@@ -300,6 +300,8 @@ final class IntegratedTouchView extends View {
         cross.draw(canvas);canvas.restoreToCount(save);
     }
     @Override protected void onSizeChanged(int w,int h,int ow,int oh) { cancelInputs(); layoutControls(); }
+    private static final int TV_MENU = 1 << 18;
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (!enabled || suspended) return;
@@ -312,6 +314,10 @@ final class IntegratedTouchView extends View {
             if (sceneChanged) { cancelInputs(); layoutControls(); }
         }
         if (editing) { paint.setColor(0xee080b12); canvas.drawRect(0,0,getWidth(),getHeight(),paint); }
+        if (!editing && (state & TV_MENU) != 0) {
+            postInvalidateOnAnimation();
+            return;
+        }
         drawModernDpad(canvas);
         for (Control c : controls) {
             if (mode==3 && (c.key.equals("pad") || isDpadDirection(c.key))) continue;
@@ -479,6 +485,7 @@ final class IntegratedTouchView extends View {
     @Override public boolean onTouchEvent(MotionEvent e) {
         if(!enabled||suspended)return false;
         if(editing)return editorTouch(e);
+        if ((state & TV_MENU) != 0) return false;
         int action=e.getActionMasked(),index=e.getActionIndex(),id=e.getPointerId(index);
         if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN) {
             float x=e.getX(index),y=e.getY(index);Control chosen=null;

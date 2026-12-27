@@ -1,4 +1,5 @@
 #include "SohMenu.h"
+#include "MobileMenuPreference.h"
 #include "soh/Enhancements/controls/DualScreen.h"
 #include "soh/Notification/Notification.h"
 #include "soh/Enhancements/enhancementTypes.h"
@@ -338,7 +339,13 @@ void SohMenu::AddMenuSettings() {
 
     // General - Settings
     AddWidget(path, "Menu Settings", WIDGET_SEPARATOR_TEXT);
-#ifdef __TVOS__
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+    AddWidget(path, "Mobile Touch Menu", WIDGET_CVAR_CHECKBOX)
+        .CVar(MobileMenuPreference::Key)
+        .RaceDisable(false)
+        .Options(CheckboxOptions().DefaultValue(MobileMenuPreference::DefaultEnabled).Tooltip(
+            "Use touch or a controller to navigate settings. Turn this off in System > General to return to Classic."));
+#elif defined(__TVOS__)
     AddWidget(path, "Use tvOS Menu", WIDGET_CHECKBOX)
         .RaceDisable(false)
         .PreFunc([](WidgetInfo& info) {

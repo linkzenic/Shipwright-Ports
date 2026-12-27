@@ -5,6 +5,7 @@
 
 #if defined(__IOS__) && !defined(__TVOS__)
 #include "ios/SOHiOSTouchControls.h"
+#include "controls/TouchHud.h"
 #endif
 #ifdef __TVOS__
 #include "ios/SOHTVOSFileServer.h"
@@ -27,7 +28,7 @@ void BootCommands_Init() {
     CVarRegisterInteger(CVAR_SETTING("TouchControls.FaceButtonLayout"), 0);
     SOHiOS_SetTouchControlsEnabled(!CVarGetInteger(CVAR_SETTING("TouchControls.Disabled"), 0));
     SOHiOS_SetFaceButtonLayout(CVarGetInteger(CVAR_SETTING("TouchControls.FaceButtonLayout"), 0));
-    SOHiOS_ConfigureIntegratedTouch(CVarGetInteger(CVAR_SETTING("TouchControls.Style"),0),
+    SOHiOS_ConfigureIntegratedTouch(TouchHud_GetStyle(),
         CVarGetFloat(CVAR_SETTING("TouchControls.Scale"),1),CVarGetFloat(CVAR_SETTING("TouchControls.Opacity"),.55f),
         CVarGetInteger(CVAR_SETTING("TouchControls.FloatingLeftStick"),1),
         CVarGetInteger(CVAR_SETTING("TouchControls.FloatingRightStick"),1),

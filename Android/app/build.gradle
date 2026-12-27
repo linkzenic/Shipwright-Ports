@@ -1,7 +1,7 @@
 def vulkanShaderc = System.getenv("SOH_VULKAN_SHADERC")
 def buildAsLibrary = project.hasProperty('BUILD_AS_LIBRARY');
 def buildAsApplication = !buildAsLibrary
-def androidAppVersionName = "9.3.3-ports.2"
+def androidAppVersionName = "9.3.3-ports.3"
 def sohConfigFile = (project.findProperty('sohConfigFile') ?: "shipofharkinian.json").toString()
 if (buildAsApplication) {
     apply plugin: 'com.android.application'
@@ -23,7 +23,7 @@ android {
         }
         minSdkVersion 24
         targetSdkVersion 33
-        versionCode 26
+        versionCode 27
         versionName androidAppVersionName
     }
     signingConfigs {
@@ -139,36 +139,39 @@ tasks.configureEach { task ->
 
 // Use the matching Torch YAML and support archive, never the legacy XML extractor.
 def supportArchive = providers.gradleProperty("sohSupportArchive").orElse("../../build-host-tools/soh/soh.o2r")
-def extractorVersionFile = layout.buildDirectory.file("generated/extractorVersion/extractor.version")
-tasks.register("generateExtractorVersion") {
+def setupMetadata = layout.buildDirectory.dir("generated/setupMetadata")
+tasks.register("generateSetupMetadata") {
     inputs.dir("../../soh/assets/yml")
-    outputs.file(extractorVersionFile)
+    inputs.file(supportArchive)
+    outputs.dir(setupMetadata)
     doLast {
-        def root = file("../../soh/assets/yml").toPath()
-        def digest = java.security.MessageDigest.getInstance("SHA-256")
-        byte[] buffer = new byte[65536]
-        fileTree(root.toFile()).files.sort { a, b ->
-            root.relativize(a.toPath()).toString() <=> root.relativize(b.toPath()).toString()
-        }.each { asset ->
-            digest.update(root.relativize(asset.toPath()).toString().replace('\\', '/').getBytes("UTF-8"))
-            digest.update((byte) 0)
-            asset.withInputStream { input ->
-                int count
-                while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
+        def output = setupMetadata.get().asFile
+        project.delete(output)
+        output.mkdirs()
+        def root = file("../../soh/assets/yml")
+        def config = new File(root, "config.yml")
+        root.listFiles().findAll { it.isDirectory() }.each { variant ->
+            def files = [config] + fileTree(variant).files.sort { it.path }
+            new File(output, variant.name + ".list").withWriter("UTF-8") { writer ->
+                files.each { asset ->
+                    def path = root.toPath().relativize(asset.toPath()).toString().replace(File.separator, '/')
+                    writer.write(asset.length().toString() + " " + path + "\n")
+                }
             }
         }
-        def output = extractorVersionFile.get().asFile
-        output.parentFile.mkdirs()
-        output.text = digest.digest().encodeHex().toString() + "\n"
+        def archive = file(supportArchive.get())
+        def digest = java.security.MessageDigest.getInstance("SHA-256")
+        archive.eachByte(65536) { bytes, count -> digest.update(bytes, 0, count) }
+        new File(output, "soh.sha256").text = digest.digest().encodeHex().toString()
     }
 }
 tasks.register("prepareAndroidSupportAssets", Sync) {
-    dependsOn("generateExtractorVersion")
+    dependsOn("generateSetupMetadata")
     into layout.buildDirectory.dir("generated/sohSupportAssets")
     from("../../soh/assets/yml") { into "assets" }
     from("src/main/assets/gamecontrollerdb.txt")
     from("src/main/assets/fonts") { into "fonts" }
-    from(extractorVersionFile)
+    from(setupMetadata) { into "setup" }
     from(provider { file(supportArchive.get()) }) { rename { "soh.o2r" } }
     doFirst {
         if (!file(supportArchive.get()).isFile()) {
