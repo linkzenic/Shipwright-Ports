@@ -54,6 +54,10 @@ struct WindowIcon {
 };
 std::vector<WindowIcon> pendingIcons, windowIcons;
 float walletX = .84f, walletY = .945f;
+#ifdef __ANDROID__
+// UI thread writes stick state. The active menu slider reads it on the render thread.
+std::atomic<int> menuDirection{0};
+#endif
 bool freeLookVisited = false;
 void Reset() { held = pending = 0; pendingMap = mapPressed = pendingNavi = naviPressed = false; stickX = stickY = rightX = rightY = 0; }
 bool AcceptsTouchInput() {
@@ -225,6 +229,13 @@ extern "C" void TouchHud_SetRegularHudVisible(int visible) {
     if (regularHudVisible.exchange(visible != 0) != (visible != 0)) Reset();
 }
 #ifdef __ANDROID__
+extern "C" int TouchHud_MenuStickDirection() {
+    return menuDirection.load();
+}
+extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_nativeMenuStick(JNIEnv*, jobject, jfloat x, jfloat rightX) {
+    const float axis = std::abs(x) >= std::abs(rightX) ? x : rightX;
+    menuDirection = axis > 0.45f ? 1 : axis < -0.45f ? -1 : 0;
+}
 extern "C" JNIEXPORT void JNICALL Java_com_dishii_soh_MainActivity_setRegularHudVisible(JNIEnv*, jobject, jboolean visible) {
     TouchHud_SetRegularHudVisible(visible);
 }

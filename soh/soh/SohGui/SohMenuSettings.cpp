@@ -622,7 +622,13 @@ void SohMenu::AddMenuSettings() {
         .Options(CheckboxOptions().Tooltip("Disable the heat haze distortion effect in Death Mountain / Fire Temple."));
     AddWidget(path, "EXPERIMENTAL", WIDGET_SEPARATOR_TEXT).Options(TextOptions().Color(Colors::Orange));
     AddWidget(path, "Menu Scale", WIDGET_CUSTOM).CustomFunction([](WidgetInfo& info) {
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+        const auto theme = MobileMenuPreference::Enabled()
+            ? SohGui::MobileMenuPalette::widgetTheme()
+            : static_cast<Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), Colors::LightBlue));
+#else
         const auto theme = static_cast<Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), Colors::LightBlue));
+#endif
         const float resetButtonWidth =
             ImGui::CalcTextSize(ICON_FA_UNDO).x + ImGui::GetStyle().FramePadding.x * 2.0f;
         const float sliderWidth =

@@ -13,6 +13,10 @@
 #include <imgui.h>
 
 #include "ResourceManagerHelpers.h"
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+#include "soh/SohGui/MobileMenuPalette.h"
+#include "soh/SohGui/MobileMenuPreference.h"
+#endif
 #if defined(__IOS__)
 #include "ios/SOHiCloudSync.h"
 #endif
@@ -874,7 +878,13 @@ void OTRGlobals::RunExtract(int argc, char* argv[]) {
         // Process window events for resize, mouse, keyboard events
         wnd->HandleEvents();
         UIWidgets::Colors themeColor =
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+            MobileMenuPreference::Enabled()
+                ? SohGui::MobileMenuPalette::widgetTheme()
+                : static_cast<UIWidgets::Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), UIWidgets::Colors::LightBlue));
+#else
             static_cast<UIWidgets::Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), UIWidgets::Colors::LightBlue));
+#endif
         ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIWidgets::ColorValues.at(themeColor));
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, UIWidgets::ColorValues.at(UIWidgets::Colors::DarkGray));
 
@@ -1986,7 +1996,13 @@ void RunCommands(Gfx* Commands, int time, int step, int denom, int count) {
     intp->mInterpolationIndex = 0;
 
     UIWidgets::Colors themeColor =
+#if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
+        MobileMenuPreference::Enabled()
+            ? SohGui::MobileMenuPalette::widgetTheme()
+            : static_cast<UIWidgets::Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), UIWidgets::Colors::LightBlue));
+#else
         static_cast<UIWidgets::Colors>(CVarGetInteger(CVAR_SETTING("Menu.Theme"), UIWidgets::Colors::LightBlue));
+#endif
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, UIWidgets::ColorValues.at(themeColor));
     for (int i = 0; i < count; i++) {
         time += step;
@@ -2141,7 +2157,10 @@ ImFont* OTRGlobals::CreateFontWithSize(float size, std::string fontPath, bool is
     iconsConfig.MergeMode = true;
     iconsConfig.PixelSnapH = true;
     iconsConfig.GlyphMinAdvanceX = iconFontSize;
-#if defined(__IOS__)
+#if defined(__ANDROID__)
+    // Large touch menu headings reuse these glyphs. Keep their logical metrics unchanged.
+    iconsConfig.RasterizerDensity = 4.0f;
+#elif defined(__IOS__)
     iconsConfig.RasterizerDensity = 3.0f;
 #endif
     mImGuiIo->Fonts->AddFontFromMemoryCompressedBase85TTF(fontawesome_compressed_data_base85, iconFontSize,

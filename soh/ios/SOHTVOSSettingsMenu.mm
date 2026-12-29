@@ -55,6 +55,16 @@ extern "C" {
 #include "soh/SohGui/TVControllerRows.h"
 #include "soh/SohGui/MobileSettingsRows.h"
 #include "soh/SohGui/MobileMenuPalette.h"
+#include "soh/SohGui/ResolutionEditor.h"
+
+namespace SohGui {
+std::string TVSeedValue();
+bool TVSeedLocked();
+bool ValidTVSeed(const std::string& seed);
+void SetTVSeed(const std::string& seed);
+std::vector<SohTV::RowItem> BuildTVRandomizerPools();
+}
+
 namespace {
 using namespace SohTV;
 
@@ -479,7 +489,7 @@ static std::vector<RowItem> buildControlsGuideRows() {
         "• A: Select, toggle, or open choices on the right\n"
         "• B / Menu: Go back or close Settings", "gamecontroller");
     add("guide/hud", "RECOMMENDED LAYOUT", "Controller HUD Preset", "Project Restoration or Wind Waker HD",
-        "Enable Controller HUD in VIDEO → HUD and turn on \"Match Controller Buttons to HUD\" for modern console controls:\n\n"
+        "Enable Controller HUD in VIDEO → Controller HUD and turn on \"Match Controller Buttons to HUD\" for modern console controls:\n\n"
         "• X / Y / R: Equipped Items\n"
         "• ZL: Z-Target\n"
         "• ZR: Shield\n"
@@ -491,6 +501,65 @@ static std::vector<RowItem> buildControlsGuideRows() {
         "• Click (Select): Toggle or open choices\n"
         "• Back / Menu: Return to left list or close Settings without exiting the app", "appletvremote.gen4");
     return out;
+}
+
+static std::vector<RowItem> buildPoolPage(std::string& selection) {
+    auto rows = SohGui::BuildTVRandomizerPools();
+    RowItem picker;
+    picker.key = "rando/pool-group";
+    picker.title = "Choose a group";
+    picker.kind = RowKind::ComboChoice;
+    picker.tooltip = "Choose a starting inventory group, check area or trick area.";
+    std::set<std::string> seen;
+    for (const auto& row : rows) {
+        if (seen.insert(row.group).second) {
+            picker.choiceKeys.push_back(static_cast<int>(picker.choiceLabels.size()));
+            picker.choiceLabels.push_back(row.group);
+        }
+    }
+    if (picker.choiceLabels.empty()) {
+        picker.kind = RowKind::Info;
+        picker.title = "Randomizer options are loading";
+        return {picker};
+    }
+    if (!seen.contains(selection)) selection = picker.choiceLabels.front();
+    picker.selectedChoiceIndex = static_cast<int>(std::find(picker.choiceLabels.begin(), picker.choiceLabels.end(),
+                                                           selection) - picker.choiceLabels.begin());
+    picker.subtitle = selection;
+    picker.onChoose = [&selection, labels = picker.choiceLabels](int index) {
+        if (index >= 0 && index < static_cast<int>(labels.size())) selection = labels[index];
+    };
+    std::erase_if(rows, [&](const auto& r) { return r.group != selection; });
+    rows.insert(rows.begin(), std::move(picker));
+    return rows;
+}
+
+static std::vector<RowItem> ruleRows(Ship::Menu* menu, bool world) {
+    std::vector<RowItem> rows;
+    appendSidebarWidgets(rows, menu, "Randomizer", world ? "Logic/Access" : "Shuffles", world ? "LOGIC & ACCESS" : "SHUFFLES");
+    const auto split = rows.size();
+    appendSidebarWidgets(rows, menu, "Randomizer", world ? "Dungeons" : "Hints/Traps", world ? "DUNGEONS" : "HINTS & TRAPS");
+    for (size_t i = 0; i < rows.size(); ++i) rows[i].sourceBucket = i < split ? 1 : 2;
+    return rows;
+}
+
+static std::vector<RowItem> filteredRules(Ship::Menu* menu, bool world, int& filter) {
+    auto rows = ruleRows(menu, world);
+    const auto modified = std::count_if(rows.begin(), rows.end(), [](const auto& r) { return r.isModified; });
+    RowItem picker;
+    picker.key = world ? "filter/world" : "filter/shuffles";
+    picker.title = "Show settings";
+    picker.kind = RowKind::ComboChoice;
+    picker.choiceKeys = {0, 1, 2, 3};
+    picker.choiceLabels = {"All", world ? "Logic" : "Shuffles", world ? "Dungeons" : "Hints",
+                           "Modified (" + std::to_string(modified) + ")"};
+    picker.selectedChoiceIndex = filter;
+    picker.subtitle = picker.choiceLabels[filter];
+    picker.onChoose = [&filter](int index) { filter = std::clamp(index, 0, 3); };
+    if (filter == 1 || filter == 2) std::erase_if(rows, [filter](const auto& row) { return row.sourceBucket != filter; });
+    if (filter == 3) std::erase_if(rows, [](const auto& row) { return !row.isModified; });
+    rows.insert(rows.begin(), std::move(picker));
+    return rows;
 }
 
 static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
@@ -567,6 +636,15 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
 
                 return rows;
             } },
+            { "Search", "magnifyingglass", [](Ship::Menu*) {
+                RowItem query;
+                query.key = "search/query";
+                query.title = "Search settings";
+                query.symbol = "magnifyingglass";
+                query.kind = RowKind::Action;
+                query.tooltip = "Enter a setting name, then select a result to adjust it here. Submit an empty search to clear.";
+                return std::vector<RowItem>{query};
+            } },
             { "Mods", "puzzlepiece.extension", [](Ship::Menu*) { return buildInstalledModsRows(); } },
             { "Saves & Transfer", "icloud", [](Ship::Menu*) {
                 return buildSavesTransferRows();
@@ -604,9 +682,13 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
             } },
             { "HUD & Alerts", "rectangle.inset.filled", [](Ship::Menu* m) {
                 std::vector<RowItem> rows;
-                appendControllerHudRows(rows);
                 appendSidebarWidgets(rows, m, "Settings", "Notifications", "NOTIFICATIONS");
                 appendSidebarWidgets(rows, m, "Enhancements", "Timers", "TIMERS");
+                return rows;
+            } },
+            { "Controller HUD", "rectangle.inset.filled", [](Ship::Menu*) {
+                std::vector<RowItem> rows;
+                appendControllerHudRows(rows);
                 return rows;
             } },
         }
@@ -633,11 +715,6 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
             } },
             { "Sticks & Gyro", "dial.medium", [](Ship::Menu*) {
                 return buildSticksAndGyroRows();
-            } },
-            { "Controller HUD", "rectangle.inset.filled", [](Ship::Menu*) {
-                std::vector<RowItem> rows;
-                appendControllerHudRows(rows);
-                return rows;
             } },
             { "Input Viewer", "eye", [](Ship::Menu*) {
                 return buildInputViewerRows();
@@ -736,41 +813,54 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
     });
 
     // RANDO
-    std::vector<SubTabDef> randoSubs;
-    randoSubs.push_back({ "General", "shuffle", [](Ship::Menu* m) {
-        std::vector<RowItem> rows;
-        appendSidebarWidgets(rows, m, "Randomizer", "General", "RANDOMIZER");
-        return rows;
-    } });
-    // Dynamically collect Randomizer option sidebars registered by option.cpp
-    if (menu && menu->GetMenuEntries().contains("Randomizer")) {
-        static const std::set<std::string> kSpecialRando = {
-            "General", "Starting Items", "Check Locations", "Tricks/Glitches", "Plandomizer",
-            "Item Tracker", "Entrance Tracker", "Check Tracker", "Hint Tracker"
-        };
-        std::vector<std::string> optSidebars;
-        for (const auto& s : menu->GetMenuEntries().at("Randomizer").sidebarOrder) {
-            if (kSpecialRando.count(s) == 0) optSidebars.push_back(s);
-        }
-        if (!optSidebars.empty()) {
-            randoSubs.push_back({ "Logic & Rules", "checklist", [optSidebars](Ship::Menu* m) {
+    tabs.push_back({
+        "RANDO", "RANDOMIZER", "shuffle",
+        {
+            { "Play & Seed", "shuffle", [](Ship::Menu* m) {
                 std::vector<RowItem> rows;
-                for (const auto& sb : optSidebars) {
-                    appendSidebarWidgets(rows, m, "Randomizer", sb, sb);
+                appendSidebarWidgets(rows, m, "Randomizer", "General", "SEED", {}, {"Manual seed entry"});
+                for (auto& row : rows) {
+                    if (row.title == "Generate Randomizer" && row.disabled) {
+                        row.disabledReason = "Open Settings from File Select to generate a seed.";
+                    }
+                    if (row.title == "Randomize All Settings") {
+                        row.requiresConfirm = true;
+                        row.confirmTitle = "Randomize All Settings?";
+                        row.confirmBody = "Replace your current rules with randomized settings? Tricks will be preserved.";
+                        row.confirmButton = "Randomize";
+                    }
+                }
+                RowItem seed;
+                seed.key = "rando/seed";
+                seed.group = "SEED";
+                seed.title = "Seed";
+                seed.kind = RowKind::Action;
+                seed.subtitle = SohGui::TVSeedValue();
+                if (seed.subtitle.empty()) seed.subtitle = "Random";
+                seed.tooltip = "Enter a seed with the Apple TV keyboard or leave it empty for a random seed.";
+                seed.disabled = SohGui::TVSeedLocked();
+                seed.disabledReason = "Seeds are locked during generation, name entry or race lock.";
+                rows.insert(rows.begin(), std::move(seed));
+                return rows;
+            } },
+            { "World & Logic", "globe", [filter = 0](Ship::Menu* m) mutable {
+                return filteredRules(m, true, filter);
+            } },
+            { "Shuffles & Hints", "arrow.triangle.2.circlepath", [filter = 0](Ship::Menu* m) mutable {
+                return filteredRules(m, false, filter);
+            } },
+            { "Pools & Filters", "line.3.horizontal.decrease.circle", [group = std::string{}](Ship::Menu*) mutable {
+                return buildPoolPage(group);
+            } },
+            { "Trackers & Tools", "map", [](Ship::Menu* m) {
+                std::vector<RowItem> rows;
+                for (const auto* section : {"Item Tracker", "Entrance Tracker", "Check Tracker", "Hint Tracker"}) {
+                    appendSidebarWidgets(rows, m, "Randomizer", section, "TRACKERS");
                 }
                 return rows;
-            } });
+            } },
         }
-    }
-    randoSubs.push_back({ "Trackers", "map", [](Ship::Menu* m) {
-        std::vector<RowItem> rows;
-        appendSidebarWidgets(rows, m, "Randomizer", "Item Tracker", "ITEM TRACKER");
-        appendSidebarWidgets(rows, m, "Randomizer", "Entrance Tracker", "ENTRANCE TRACKER");
-        appendSidebarWidgets(rows, m, "Randomizer", "Check Tracker", "CHECK TRACKER");
-        appendSidebarWidgets(rows, m, "Randomizer", "Hint Tracker", "HINT TRACKER");
-        return rows;
-    } });
-    tabs.push_back({ "RANDO", "RANDOMIZER", "shuffle", std::move(randoSubs) });
+    });
 
     return tabs;
 }
@@ -920,6 +1010,7 @@ static void sohRevealRow(UITableView* table, NSInteger row) {
     std::vector<TopTabDef> _catalog;
     std::vector<NSInteger> _selectedSubTabs;
     std::vector<RowItem> _rows;
+    std::string _query;
     std::function<bool()> _capturePollFn;
     int _lastButtons;
     int _lastStickDir;
@@ -999,7 +1090,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
     self.heading = [UILabel new];
     self.heading.font = [UIFont systemFontOfSize:25 weight:UIFontWeightSemibold];
     self.heading.textColor = tvPaper();
-    self.heading.text = @"SHIP OF HARKINIAN  /  SETTINGS";
+    self.heading.text = @"SHIP OF HARKINIAN";
     [self.panel addSubview:self.heading];
 
     self.headingMeta = [UILabel new];
@@ -1180,6 +1271,30 @@ static SOHTVSettingsHost* g_host_vc = nil;
            r->kind == RowKind::FloatSlider || (r->kind == RowKind::ActionList && !r->actionOptions.empty());
 }
 
+- (void)appendSearchResults {
+    _rows.front().subtitle = _query;
+    if (_query.empty()) return;
+    NSString* term = @(_query.c_str());
+    for (const auto& tab : _catalog) {
+        if (tab.shortLabel == "EDITOR") continue;
+        for (const auto& sub : tab.subTabs) {
+            // Never request save snapshots, trigger transfer status checks or recurse into Search.
+            if (sub.title == "Search" || sub.title == "Saves & Transfer" || sub.title == "Mods" ||
+                sub.title == "Guide" || sub.title == "Pools & Filters" || sub.title == "Bindings") continue;
+            auto candidates = sub.title == "World & Logic" || sub.title == "Shuffles & Hints"
+                ? ruleRows(g_soh_menu, sub.title == "World & Logic")
+                : sub.builder(g_soh_menu);
+            for (auto& row : candidates) {
+                if (row.kind == RowKind::Info || row.kind == RowKind::Action || row.kind == RowKind::ActionList ||
+                    ![@(row.title.c_str()) localizedCaseInsensitiveContainsString:term]) continue;
+                row.group = tab.shortLabel + " / " + sub.title;
+                _rows.push_back(std::move(row));
+            }
+        }
+    }
+    if (_rows.size() == 1) _rows.front().tooltip = "No matching settings. Try another name.";
+}
+
 - (void)reloadCatalogAndRows:(BOOL)preserveKey {
     if (_catalog.empty()) [self rebuildTopTabs];
     if (g_soh_menu) g_soh_menu->RefreshDisabledMap();
@@ -1195,6 +1310,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
         NSInteger sub = [self currentSubTabIndex];
         if (sub >= 0 && sub < (NSInteger)tab.subTabs.size()) {
             _rows = tab.subTabs[sub].builder(g_soh_menu);
+            if (tab.subTabs[sub].title == "Search") [self appendSearchResults];
             for (auto& row : _rows) normalizeSwitch(row);
         }
     }
@@ -1308,6 +1424,10 @@ static SOHTVSettingsHost* g_host_vc = nil;
     }
 
     std::string body = r->tooltip;
+    if (r->title == "Internal Resolution") {
+        auto dimensions = SohGui::CurrentInternalResolution();
+        if (!dimensions.empty()) body = dimensions + "\n\n" + body;
+    }
     if (r->disabled && !r->disabledReason.empty()) {
         body = r->disabledReason + (body.empty() ? "" : ("\n\n" + body));
     } else if (body.empty()) {
@@ -1693,7 +1813,43 @@ static SOHTVSettingsHost* g_host_vc = nil;
     sohRevealRow(self.leftTable, 0);
 }
 
+- (void)promptForSearch:(BOOL)search {
+    UIAlertController* prompt = [UIAlertController alertControllerWithTitle:search ? @"Search settings" : @"Seed"
+        message:search ? @"Leave blank to clear the search." : @"Use letters and numbers. Leave blank for a random seed."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField* field) {
+        field.text = search ? @(self->_query.c_str()) : @(SohGui::TVSeedValue().c_str());
+        if (!search) field.keyboardType = UIKeyboardTypeASCIICapable;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController* weakPrompt = prompt;
+    UIAlertAction* apply = [UIAlertAction actionWithTitle:search ? @"Search" : @"Apply" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction*) {
+            NSString* value = weakPrompt.textFields.firstObject.text;
+            if (!value || !g_open.load()) return;
+            if (search) self->_query = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].UTF8String;
+            else SohGui::SetTVSeed(value.UTF8String);
+            [self reloadCatalogAndRows:YES];
+        }];
+    if (!search) {
+        [prompt.textFields.firstObject addAction:[UIAction actionWithHandler:^(UIAction* action) {
+            UIAlertController* dialog = weakPrompt;
+            if (!dialog) return;
+            apply.enabled = SohGui::ValidTVSeed(dialog.textFields.firstObject.text.UTF8String ?: "");
+            dialog.message = apply.enabled ? @"Use letters and numbers. Leave blank for a random seed."
+                                           : @"Invalid seed. Use letters and numbers only, or shorten the seed.";
+        }] forControlEvents:UIControlEventEditingChanged];
+    }
+    [prompt addAction:apply];
+    prompt.preferredAction = apply;
+    [self setHeldDirection:0];
+    [self presentViewController:prompt animated:YES completion:nil];
+}
+
 - (void)handleInput:(SOHSettingsInput)action {
+    if (self.presentedViewController) return;
     if (self.captureActive) {
         if (action == SOHSettingsInput::Back) {
             [self finishCaptureWithReload:YES];
@@ -1916,6 +2072,10 @@ static SOHTVSettingsHost* g_host_vc = nil;
         case SOHSettingsInput::Confirm: {
             const RowItem* r = [self currentRowItem];
             if (!r || r->disabled) return;
+            if (r->key == "rando/seed" || r->key == "search/query") {
+                [self promptForSearch:r->key == "search/query"];
+                return;
+            }
             if (r->kind == RowKind::BoolToggle || r->kind == RowKind::WindowToggle) {
                 if (r->onToggle) {
                     if (!r->boolValue && r->requiresConfirm) { [self beginConfirmForRow:*r]; return; }
@@ -1976,6 +2136,10 @@ static SOHTVSettingsHost* g_host_vc = nil;
 }
 
 - (void)pollControllers {
+    if (self.presentedViewController) {
+        [self snapshotCurrentControllerState];
+        return;
+    }
     if (!g_open.load(std::memory_order_relaxed)) return;
 
     // A new sub-tab requests a game-thread snapshot. Show it on the next frame
@@ -2119,7 +2283,9 @@ static SOHTVSettingsHost* g_host_vc = nil;
             const auto& subs = s->_catalog[s.selectedTab].subTabs;
             NSInteger sub = [s currentSubTabIndex];
             if (s.detailActive && [s currentRowItem] && [s currentRowItem]->key.starts_with("save/")) return;
-            if (!subs.empty() && subs[sub].liveRefresh) {
+            if (const auto* row = [s currentRowItem]; row && row->title == "Internal Resolution") {
+                [s updateDetailPane];
+            } else if (!subs.empty() && subs[sub].liveRefresh) {
                 [s reloadCatalogAndRows:YES];
             }
         }];
@@ -2253,6 +2419,7 @@ static void presentOnMainThread() {
 static void dismissOnMainThread() {
     g_capturing_input.store(false, std::memory_order_release);
     if (g_host_vc) {
+        if (g_host_vc.presentedViewController) [g_host_vc dismissViewControllerAnimated:NO completion:nil];
         if (g_host_vc.captureActive) {
             [g_host_vc finishCaptureWithReload:NO];
         }

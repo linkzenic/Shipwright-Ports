@@ -14,6 +14,22 @@
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
 #include "MobileMenuPreference.h"
 #include "MobileTouchMenu.h"
+#ifdef __ANDROID__
+#include <android/keycodes.h>
+#include <jni.h>
+extern "C" JNIEXPORT jboolean JNICALL Java_com_dishii_soh_MainActivity_nativeSettingsShortcut(JNIEnv*, jobject, jint code) {
+    using namespace Ship::MobileShortcuts;
+    switch (code) {
+        case AKEYCODE_BUTTON_B:
+        case AKEYCODE_BACK: return enqueue(Back);
+        case AKEYCODE_BUTTON_L1: return enqueue(PreviousTab);
+        case AKEYCODE_BUTTON_R1: return enqueue(NextTab);
+        case AKEYCODE_BUTTON_L2: return enqueue(PreviousPage);
+        case AKEYCODE_BUTTON_R2: return enqueue(NextPage);
+        default: return JNI_FALSE;
+    }
+}
+#endif
 #endif
 
 extern "C" {
@@ -163,6 +179,9 @@ void Menu::UpdateElement() {
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
     constexpr int mobileMenuBlock = 0x534F484D;
     auto deck = Ship::Context::GetRawInstance()->GetControlDeck();
+#ifdef __ANDROID__
+    if (!IsVisible() || !MobileMenuPreference::Enabled()) MobileShortcuts::reset();
+#endif
     if (deck && IsVisible() && MobileMenuPreference::Enabled()) {
         deck->BlockGameInput(mobileMenuBlock);
         menuThemeIndex = SohGui::MobileMenuPalette::widgetTheme();

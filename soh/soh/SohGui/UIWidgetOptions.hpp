@@ -309,6 +309,7 @@ struct IntSliderOptions : WidgetOptions {
     LabelPositions labelPosition = LabelPositions::Above;
     Colors color = Colors::Gray;
     ImGuiSliderFlags flags = 0;
+    bool activateTrack = false;
     ImVec2 size = { 0, 0 };
 
     IntSliderOptions& ShowButtons(bool showButtons_) {
@@ -385,6 +386,7 @@ struct FloatSliderOptions : WidgetOptions {
     LabelPositions labelPosition = LabelPositions::Above;
     Colors color = Colors::Gray;
     ImGuiSliderFlags flags = 0;
+    bool activateTrack = false;
     ImVec2 size = { 0, 0 };
 
     FloatSliderOptions& ShowButtons(bool showButtons_) {

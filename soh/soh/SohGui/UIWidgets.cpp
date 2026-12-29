@@ -2,6 +2,7 @@
 
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui_internal.h>
+#include "SettingsSlider.h"
 #include <string>
 #include <unordered_map>
 #include <libultraship/libultra/types.h>
@@ -574,8 +575,8 @@ bool SliderInt(const char* label, int32_t* value, const IntSliderOptions& option
     } else {
         ImGui::SetNextItemWidth(width);
     }
-    if (ImGui::SliderScalar(invisibleLabel, ImGuiDataType_S32, value, &options.min, &options.max, options.format,
-                            options.flags)) {
+    if (SettingsSlider(invisibleLabel, value, options.min, options.max, options.format,
+                       options.flags, options.activateTrack)) {
         if (options.clamp) {
             if (*value < options.min) {
                 *value = options.min;
@@ -712,8 +713,8 @@ bool SliderFloat(const char* label, float* value, const FloatSliderOptions& opti
     } else {
         ImGui::SetNextItemWidth(width);
     }
-    if (ImGui::SliderScalar(invisibleLabel, ImGuiDataType_Float, &valueToDisplay, &minToDisplay, &maxToDisplay,
-                            options.format, options.flags)) {
+    if (SettingsSlider(invisibleLabel, &valueToDisplay, minToDisplay, maxToDisplay, options.format,
+                       options.flags, options.activateTrack)) {
         *value = options.isPercentage ? valueToDisplay / 100.0f : valueToDisplay;
         if (options.clamp) {
             ClampFloat(value, options.min, options.max, options.step);

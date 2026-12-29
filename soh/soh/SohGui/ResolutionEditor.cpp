@@ -378,6 +378,28 @@ void ResolutionCustomWidget(WidgetInfo& info) {
     }
 }
 
+static std::string ViewportDimensionsText(const Fast::Interpreter& renderer) {
+    const auto& viewport = renderer.mGameWindowViewport;
+    return spdlog::fmt_lib::format("Viewport dimensions: {} x {}", viewport.width, viewport.height);
+}
+
+static std::string InternalResolutionText(const Fast::Interpreter& renderer) {
+    const auto& dimensions = renderer.mCurDimensions;
+    return spdlog::fmt_lib::format("Internal resolution: {} x {}", dimensions.width, dimensions.height);
+}
+
+std::string CurrentInternalResolution() {
+    if (auto renderer = mInterpreter.lock()) return InternalResolutionText(*renderer);
+    return {};
+}
+
+void DrawResolutionDimensions() {
+    if (auto renderer = mInterpreter.lock()) {
+        ImGui::TextWrapped("%s", ViewportDimensionsText(*renderer).c_str());
+        ImGui::TextWrapped("%s", InternalResolutionText(*renderer).c_str());
+    }
+}
+
 void RegisterResolutionWidgets() {
     auto fastWnd = dynamic_pointer_cast<Fast::Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow());
     mInterpreter = fastWnd->GetInterpreterWeak();
@@ -387,18 +409,10 @@ void RegisterResolutionWidgets() {
     // Resolution visualiser
     mSohMenu->AddWidget(path, "Viewport dimensions: {} x {}", WIDGET_TEXT)
         .RaceDisable(false)
-        .PreFunc([](WidgetInfo& info) {
-            auto gfx_current_game_window_viewport = GetInterpreter().get()->mGameWindowViewport;
-            info.name = spdlog::fmt_lib::format("Viewport dimensions: {} x {}", gfx_current_game_window_viewport.width,
-                                                gfx_current_game_window_viewport.height);
-        });
+        .PreFunc([](WidgetInfo& info) { info.name = ViewportDimensionsText(*GetInterpreter()); });
     mSohMenu->AddWidget(path, "Internal resolution: {} x {}", WIDGET_TEXT)
         .RaceDisable(false)
-        .PreFunc([](WidgetInfo& info) {
-            auto gfx_current_dimensions = GetInterpreter().get()->mCurDimensions;
-            info.name = spdlog::fmt_lib::format("Internal resolution: {} x {}", gfx_current_dimensions.width,
-                                                gfx_current_dimensions.height);
-        });
+        .PreFunc([](WidgetInfo& info) { info.name = InternalResolutionText(*GetInterpreter()); });
 
     //  Activator
     mSohMenu->AddWidget(path, "Enable advanced settings.", WIDGET_CVAR_CHECKBOX)

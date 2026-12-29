@@ -2,38 +2,38 @@
 
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
 #include "Menu.h"
+#include "MobileMenuPages.h"
+#include "MobileShortcuts.h"
+#include "ResolutionEditor.h"
+#include "SettingsSlider.h"
 #include "TVControllerRows.h"
 #include "MobileSettingsRows.h"
+#include "soh/Enhancements/mod_menu.h"
 #include "soh/ShipInit.hpp"
 #include <ship/window/gui/IconsFontAwesome4.h>
 #include "MobileDialog.h"
 #include "SohModals.h"
 #include "soh/OTRGlobals.h"
 #include <ship/window/gui/ConsoleWindow.h>
+#include <string_view>
 
 namespace SohGui {
 extern std::shared_ptr<SohModalWindow> mModalWindow;
 }
-#include <array>
 
 namespace Ship {
 // Keep the Apple TV organization, but resolve pages against the live mobile
 // registry so platform controls and newly registered pages remain accessible.
-class MobileTouchMenu {
-    using Row = SohTV::RowItem;
-    using Kind = SohTV::RowKind;
-    enum Tab { System, Video, Audio, Input, Gameplay, Modes, Cheats, Editor, Rando, Count };
+class MobileTouchMenu : private MobileMenuPages {
     static constexpr const char* names[] = {
         "SYSTEM", "VIDEO", "AUDIO", "INPUT", "GAMEPLAY", "MODES", "CHEATS", "EDITOR", "RANDO"
     };
-    struct Page {
-        std::string header, section, title;
-    };
-    std::array<std::vector<Page>, Count> pages;
-    std::array<size_t, Count> selected{};
-    int tab = System;
+    using Row = SohTV::RowItem;
+    using Kind = SohTV::RowKind;
     std::string lastPage, key;
     bool searching = false;
+    bool focusSearch = false;
+    char searchQuery[96]{};
     std::string detailKey;
     std::string countPage;
     size_t rowCount = 0;
@@ -42,28 +42,6 @@ class MobileTouchMenu {
     static constexpr ImU32 white = IM_COL32_WHITE;
     static constexpr const char* icons[] = { ICON_FA_COG, ICON_FA_DESKTOP, ICON_FA_VOLUME_UP,
         ICON_FA_GAMEPAD, ICON_FA_STAR, ICON_FA_FIRE, ICON_FA_MAGIC, ICON_FA_PENCIL, ICON_FA_RANDOM };
-
-    static Tab category(const std::string& header, const std::string& section) {
-        if (header == "Randomizer") return Rando;
-        if (header == "Settings") {
-            if (section == "Presets") return Modes;
-            if (section == "Audio") return Audio;
-            if (section == "Mod Menu") return System;
-            if (section == "Graphics" || section == "Dual Screen" || section == "Notifications") return Video;
-            if (section == "Controls" || section == "Touch Controls" || section == "Controller HUD" ||
-                section == "Input Viewer") return Input;
-        }
-        if (header == "Enhancements") {
-            if (section == "Graphics" || section == "Timers") return Video;
-            if (section == "Audio Editor") return Audio;
-            if (section == "Cosmetics Editor") return Video;
-            if (section == "Cheats") return Cheats;
-            if (section == "Difficulty" || section == "Extra Modes" || section == "Minigames" ||
-                section == "Presets") return Modes;
-            return Gameplay;
-        }
-        return System;
-    }
 
   public:
     static bool classicOnly(const std::string& name) {
@@ -89,59 +67,6 @@ class MobileTouchMenu {
         return !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive();
     }
 
-    void catalog(Menu& menu) {
-        for (auto& group : pages) group.clear();
-        for (const auto& header : menu.GetMenuOrder()) {
-            auto& entry = menu.GetMenuEntries().at(header);
-            for (const auto& section : entry.sidebarOrder) {
-                if (section == "Search") continue;
-                auto& group = pages[category(header, section)];
-                std::string title = section;
-                if (section == "Graphics") title = header == "Settings" ? "Display" : "Visuals";
-                if (section == "Controls") title = "Bindings";
-                if (section == "Audio") title = "Volumes";
-                if (section == "Notifications") title = "HUD & Alerts";
-                if (section == "Mod Menu") title = "Mods";
-                if (section == "Skips & Speed-ups") title = "Skips & Speed";
-                if (section == "Cheats") {
-                    for (auto label : {"Resources", "World & Glitches", "Time & States"})
-                        group.push_back({header, section, label});
-                    title = "All Cheats";
-                }
-                if (header == "Dev Tools" && section != "General") continue;
-                if (header == "Network" && group.size() && group.back().header == header) continue;
-                if (header == "Dev Tools" || header == "Network") title = header;
-                if (header == "Settings" && section == "General")
-                    group.insert(group.begin(), {header, section, title});
-                else
-                    group.push_back({header, section, title});
-                if (section == "Controls") group.push_back({header, section, "Sticks & Gyro"});
-            }
-        }
-        // Match the tvOS default page order, retaining platform-specific controls after shared pages.
-        auto prioritize = [&](Tab category, const std::vector<std::string>& order) {
-            auto& group = pages[category];
-            auto rank = [&](const Page& page) { return std::find(order.begin(),order.end(),page.title); };
-            std::stable_sort(group.begin(),group.end(),[&](const Page& a, const Page& b){ return rank(a)<rank(b); });
-        };
-        for (const auto& sub : SohTV::editorTabs())
-            pages[Editor].push_back({"Editor", "Save Editor", sub.title});
-        prioritize(System, {"General", "Mods"});
-        prioritize(Video, {"Display","Visuals","HUD & Alerts"});
-        prioritize(Gameplay, {"Quality of Life","Items","Fixes","Skips & Speed"});
-        prioritize(Modes, {"Difficulty","Minigames","Extra Modes","Presets"});
-        if (pages[tab].empty()) tab = System;
-        for (int i = 0; i < Count; i++)
-            if (selected[i] >= pages[i].size()) selected[i] = 0;
-    }
-
-    void advance(int delta) {
-        for (int i = 0; i < Count; i++) {
-            tab = (tab + delta + Count) % Count;
-            if (!pages[tab].empty()) break;
-        }
-    }
-
     static void scrollList() {
         // A drag in the list gutter or over empty space must not steal a slider or scrollbar drag.
         auto* window = ImGui::GetCurrentWindow();
@@ -153,7 +78,6 @@ class MobileTouchMenu {
         }
     }
 
-
     static void label(const std::string& text, ImVec2 pos, float width, float size, ImU32 color, bool center = false) {
         auto font = ImGui::GetFont();
         float length = font->CalcTextSizeA(size, FLT_MAX, 0, text.c_str()).x;
@@ -163,49 +87,87 @@ class MobileTouchMenu {
         ImGui::GetWindowDrawList()->AddText(font, size, pos, color, text.c_str());
     }
 
-    static bool cell(const char* id, ImVec2 size, bool selected, bool subtle = false, bool nav = false) {
+    static bool cell(const char* id, ImVec2 size, bool selected, bool subtle = false, bool nav = false,
+                     bool isTab = false) {
         ImGui::PushID(id);
         auto p = ImGui::GetCursorScreenPos();
         bool pressed = ImGui::InvisibleButton("##cell", size, nav ? ImGuiButtonFlags_EnableNav : ImGuiButtonFlags_None);
-        // A swipe that starts on a row scrolls its pane; releasing it must never flip a switch.
-        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0) && ImGui::GetScrollMaxY() > 0 &&
-            std::abs(ImGui::GetMouseDragDelta().y) > ImGui::GetFontSize()*.35f) {
+        const bool swipedY = ImGui::GetScrollMaxY() > 0 && std::abs(ImGui::GetMouseDragDelta().y) > ImGui::GetFontSize()*.35f;
+        const bool swipedX = ImGui::GetScrollMaxX() > 0 && std::abs(ImGui::GetMouseDragDelta().x) > ImGui::GetFontSize()*.35f;
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0) && (swipedY || swipedX)) {
             ImGui::ClearActiveID();
             pressed = false;
         }
         bool focus = nav && ImGui::IsItemFocused() && ImGui::GetIO().NavVisible;
+        // SDL retains the last fingertip position after release. It is not a hovering pointer.
+        const bool hovered = ImGui::IsItemHovered() &&
+                             (!isTab || ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen ||
+                              ImGui::IsMouseDown(ImGuiMouseButton_Left));
         auto dl = ImGui::GetWindowDrawList();
         float rounding = ImGui::GetFontSize() * .25f;
         ImVec2 end(p.x + size.x, p.y + size.y);
-        dl->AddRectFilled(p, end, IM_COL32(255,255,255, selected ? 39 : ImGui::IsItemHovered() ? 24 : subtle ? 0 : 8), rounding);
+        dl->AddRectFilled(p, end, IM_COL32(255,255,255, selected ? 39 : hovered ? 24 : subtle ? 0 : 8), rounding);
         if (selected || focus) dl->AddRect(p, end, white, rounding, 0, focus ? 3 : 1.6f);
         ImGui::PopID();
         return pressed;
     }
 
-    void navigation(float u) {
+    static void closeMenu(Menu& menu) {
+        menu.ToggleVisibility();
+        if (!Ship::Context::GetRawInstance()->GetWindow()->GetGui()->GetMenuOrMenubarVisible()) {
+            ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+        }
+    }
+
+    static int countCsvItems(const char* cvar) {
+        const char* raw = CVarGetString(cvar, "");
+        if (!raw || !raw[0]) return 0;
+        int count = 0;
+        bool inItem = false;
+        for (const char* p = raw; *p; ++p) {
+            if (*p == ',') {
+                if (inItem) ++count;
+                inItem = false;
+            } else if (*p != ' ' && *p != '\t') {
+                inItem = true;
+            }
+        }
+        return inItem ? count + 1 : count;
+    }
+
+    void leaveDetail() {
+        draftKey.clear();
+        inDetail = enterDetail = false;
+        ImGui::NavMoveRequestCancel();
+        if (ImGui::IsAnyItemActive()) ImGui::ClearActiveID();
+        ImGui::SetWindowFocus();
+    }
+
+    void navigation(float u, unsigned shortcuts) {
         auto& group = pages[tab];
         auto& index = selected[tab];
-        bool shortcuts = !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive();
         if (shortcuts) {
-            if (ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false)) index = (index + group.size()-1) % group.size();
-            if (ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false)) index = (index + 1) % group.size();
-            if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) advance(-1);
-            if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) advance(1);
+            leaveDetail();
+            if (shortcuts & MobileShortcuts::PreviousPage) index = (index + group.size()-1) % group.size();
+            if (shortcuts & MobileShortcuts::NextPage) index = (index + 1) % group.size();
+            if (shortcuts & MobileShortcuts::PreviousTab) advance(-1);
+            if (shortcuts & MobileShortcuts::NextTab) advance(1);
         }
         for (int level : {0,1}) {
-            int count = level ? pages[tab].size() : Count;
+            int count = level ? static_cast<int>(pages[tab].size()) : Count;
             if (count < 2) continue;
-            const float gap = ImGui::GetStyle().ItemSpacing.x;
-            const float w = (ImGui::GetContentRegionAvail().x - gap*(count-1))/count;
+            const float avail = ImGui::GetContentRegionAvail().x;
+            // Fixed rows: shrink gaps and labels, never put tabs in a scrolling child.
+            const auto [gap, w] = fitTabs(avail, ImGui::GetStyle().ItemSpacing.x, count);
+            const float inset = std::min(u * .2f, w * .05f);
             const float h = u * (level ? 1.88f : 2.1f);
             ImGui::PushID(level);
             for (int i = 0; i < count; ++i) {
-                if (i) ImGui::SameLine();
+                if (i) ImGui::SameLine(0, gap);
                 auto p = ImGui::GetCursorScreenPos();
                 bool active = level ? selected[tab] == static_cast<size_t>(i) : tab == i;
                 std::string title = level ? pages[tab][i].title : names[i];
-                if (cell(title.c_str(), {w,h}, active, !level)) {
+                if (cell(title.c_str(), {w,h}, active, !level, false, true)) {
                     if (level) selected[tab] = i;
                     else if (!pages[i].empty()) tab = i;
                 }
@@ -217,12 +179,17 @@ class MobileTouchMenu {
                     if (title == "HUD & Alerts") symbol = ICON_FA_BELL;
                     if (title == "Touch Controls") symbol = ICON_FA_HAND_POINTER_O;
                     if (title == "Dual Screen") symbol = ICON_FA_CLONE;
-                    if (title == "Timers" || title == "Time & States") symbol = ICON_FA_CLOCK_O;
+                    if (title == "Time & States") symbol = ICON_FA_CLOCK_O;
                     if (title == "Visuals") symbol = ICON_FA_MAGIC;
                     if (title == "Controller HUD") symbol = ICON_FA_DESKTOP;
+                    if (title == "Play & Seed") symbol = ICON_FA_PLAY;
+                    if (title == "World & Logic") symbol = ICON_FA_GLOBE;
+                    if (title == "Shuffles & Hints") symbol = ICON_FA_RANDOM;
+                    if (title == "Pools & Filters") symbol = ICON_FA_LIST;
+                    if (title == "Trackers & Tools") symbol = ICON_FA_WRENCH;
                     title = std::string(symbol) + "  " + title;
                 }
-                label(title, {p.x + u*.2f,p.y+h*.5f}, w-u*.4f, u*.83f, active ? white : muted, true);
+                label(title, {p.x + inset,p.y+h*.5f}, w-2*inset, u*.83f, active ? white : muted, true);
             }
             ImGui::PopID();
         }
@@ -243,18 +210,145 @@ class MobileTouchMenu {
         return ICON_FA_SLIDERS;
     }
 
+    std::vector<Row> buildRandoToolRows(Menu& menu) {
+        std::vector<Row> rows;
+        auto& entries = menu.GetMenuEntries();
+        auto rIt = entries.find("Randomizer");
+        if (rIt == entries.end()) return rows;
+        auto gui = Ship::Context::GetRawInstance()->GetWindow()->GetGui();
+
+        for (const auto& tool : randoToolPages) {
+            auto sIt = rIt->second.sidebars.find(tool.section);
+            if (sIt == rIt->second.sidebars.end()) continue;
+            if (tool.section == "Plandomizer") {
+                WidgetInfo* editorWidget = nullptr;
+                for (auto& col : sIt->second.columnWidgets) {
+                    for (auto& w : col) {
+                        if (w.type == WIDGET_WINDOW_BUTTON) {
+                            editorWidget = &w;
+                            break;
+                        }
+                    }
+                    if (editorWidget) break;
+                }
+                auto win = (gui && editorWidget && editorWidget->windowName)
+                    ? gui->GetGuiWindow(editorWidget->windowName) : nullptr;
+                Row row;
+                row.key = "rando/tools/plandomizer";
+                row.group = "TOOLS";
+                row.title = "Plandomizer";
+                row.kind = Kind::Info;
+                row.symbol = "shuffle";
+                row.subtitle = (win && win->IsVisible()) ? "Window open" : "Select to open editor";
+                row.tooltip = "Customize exact item placements with the Plandomizer editor.";
+                row.widget = editorWidget;
+                row.embedded = editorWidget != nullptr;
+                rows.push_back(std::move(row));
+                continue;
+            }
+
+            WidgetInfo* toggleWidget = nullptr;
+            WidgetInfo* settingsWidget = nullptr;
+            for (auto& col : sIt->second.columnWidgets) {
+                for (auto& w : col) {
+                    if (w.type != WIDGET_WINDOW_BUTTON || !w.windowName) continue;
+                    std::string_view wname(w.windowName);
+                    if (wname.find("Settings") != std::string_view::npos) settingsWidget = &w;
+                    else toggleWidget = &w;
+                }
+            }
+            std::string winName = (toggleWidget && toggleWidget->windowName) ? toggleWidget->windowName : tool.section;
+            auto overlayWin = gui ? gui->GetGuiWindow(winName) : nullptr;
+            Row row;
+            row.key = "rando/tracker/" + tool.section;
+            row.group = "TRACKERS";
+            row.title = tool.section;
+            row.kind = Kind::BoolToggle;
+            row.boolValue = overlayWin && overlayWin->IsVisible();
+            row.symbol = "shuffle";
+            row.subtitle = row.boolValue ? "Shown" : "Hidden";
+            row.tooltip = "Toggle the " + tool.section + " overlay. Select this row to adjust its settings below.";
+            row.widget = settingsWidget;
+            row.embedded = settingsWidget != nullptr;
+            row.onToggle = [winName](bool on) {
+                auto g = Ship::Context::GetRawInstance()->GetWindow()->GetGui();
+                if (auto target = g ? g->GetGuiWindow(winName) : nullptr) {
+                    if (on) target->Show();
+                    else target->Hide();
+                }
+            };
+            rows.push_back(std::move(row));
+        }
+        return rows;
+    }
+
     std::vector<Row> buildRows(Menu& menu, const Page& page) {
-        if (tab == Editor) return SohTV::editorTabs().at(selected[Editor]).builder(&menu);
         if (page.section == "Mod Menu") return SohTV::buildInstalledModsRows(false);
+        if (page.header == "Editor") return SohTV::editorTabs().at(selected[Editor]).builder(&menu);
         if (page.title == "Bindings") return SohTV::buildControllerBindingsRows();
         if (page.title == "Sticks & Gyro") return SohTV::buildSticksAndGyroRows();
+        if (page.header == "Randomizer" && page.section == "Trackers & Tools") return buildRandoToolRows(menu);
+
         std::vector<Row> rows;
-        std::set<std::string> groups;
-        if (page.title == "Resources") groups = {"Infinite...", "Items"};
-        if (page.title == "World & Glitches") groups = {"Misc", "Glitch Aids", "Despawn Timers", "Speed Modifier"};
-        if (page.title == "Time & States") groups = {"Time of Day", "Instant Age Change", "Save States", "Beta Quest"};
-        SohTV::appendSidebarWidgets(rows, &menu, page.header, page.section, page.title, groups);
+        if (page.header == "Randomizer" && page.section == "World & Logic") {
+            SohTV::appendSidebarWidgets(rows, &menu, "Randomizer", "Logic/Access", "Logic & Access");
+            for (auto& r : rows) r.sourceBucket = 1;
+            const size_t split = rows.size();
+            SohTV::appendSidebarWidgets(rows, &menu, "Randomizer", "Dungeons", "Dungeons");
+            for (size_t i = split; i < rows.size(); ++i) rows[i].sourceBucket = 2;
+        } else if (page.header == "Randomizer" && page.section == "Shuffles & Hints") {
+            SohTV::appendSidebarWidgets(rows, &menu, "Randomizer", "Shuffles", "Shuffles");
+            for (auto& r : rows) r.sourceBucket = 1;
+            const size_t split = rows.size();
+            SohTV::appendSidebarWidgets(rows, &menu, "Randomizer", "Hints/Traps", "Hints & Traps");
+            for (size_t i = split; i < rows.size(); ++i) rows[i].sourceBucket = 2;
+        } else {
+            std::set<std::string> groups;
+            if (page.title == "Resources") groups = {"Infinite...", "Items"};
+            if (page.title == "World & Glitches") groups = {"Misc", "Glitch Aids", "Despawn Timers", "Speed Modifier"};
+            if (page.title == "Time & States") groups = {"Time of Day", "Instant Age Change", "Save States", "Beta Quest"};
+            SohTV::appendSidebarWidgets(rows, &menu, page.header, page.section, page.title, groups);
+            if (page.header == "Settings" && page.section == "Notifications") {
+                SohTV::appendSidebarWidgets(rows, &menu, "Enhancements", "Timers", "Timers");
+            }
+            if (page.header == "Settings" && page.section == "Touch Controls") {
+                auto toggle = std::find_if(rows.begin(), rows.end(), [](const Row& row) {
+                    return row.widget && row.widget->cVar &&
+                           std::string_view(row.widget->cVar) == CVAR_SETTING("TouchControls.Disabled");
+                });
+                if (toggle != rows.end()) std::rotate(rows.begin(), toggle, toggle + 1);
+            }
+        }
         std::erase_if(rows, [](auto& r) { return classicOnly(r.title) || r.kind == Kind::WindowToggle; });
+        if (page.header == "Randomizer" && page.section == "General") {
+            for (auto& r : rows) {
+                if (r.title == "Randomize All Settings") {
+                    r.requiresConfirm = true;
+                    r.confirmTitle = "Randomize All Settings?";
+                    r.confirmBody = "Replace all current randomizer settings with random valid values (excluding tricks)?";
+                    r.confirmButton = "Randomize";
+                    r.subtitle = "Randomize all rules (confirms first)";
+                } else if (r.title == "Generate Randomizer") {
+                    r.subtitle = r.disabled ? "Open File Select to generate" : "Create a new randomized seed";
+                } else if (r.title == "Seed") {
+                    r.subtitle = "Edit, roll, or clear seed";
+                    r.tooltip = "Enter an alphanumeric seed, roll a random value, or leave blank for a random seed.";
+                } else if (r.title == "Spoiler File") {
+                    r.kind = Kind::Info;
+                    r.embedded = false;
+                    r.widget = nullptr;
+                    if (CVarGetInteger(CVAR_RANDOMIZER_SETTING("DontGenerateSpoiler"), 0)) {
+                        r.subtitle = "Disabled";
+                        r.tooltip = "Spoiler log generation is currently disabled in settings.";
+                    } else {
+                        const char* log = CVarGetString(CVAR_GENERAL("SpoilerLog"), "");
+                        r.subtitle = (log && log[0]) ? log : "Not generated yet";
+                        r.tooltip = (log && log[0]) ? std::string("Latest spoiler file:\n") + log
+                                                    : "Generate a seed to produce a spoiler log.";
+                    }
+                }
+            }
+        }
         if (page.header == "Settings" && page.section == "General") {
             Row about;
             about.title = "About";
@@ -265,8 +359,13 @@ class MobileTouchMenu {
             }
             std::erase_if(rows, [](const Row& r) { return r.group == "ABOUT"; });
             rows.push_back(std::move(about));
-            rows.front().group = "MENU";
-            rows.front().symbol = "macwindow";
+            std::string menuGroup = rows.empty() ? "" : rows.front().group;
+            size_t insertAt = 0;
+            while (insertAt < rows.size() && rows[insertAt].group == menuGroup) {
+                rows[insertAt].group = "MENU";
+                ++insertAt;
+            }
+            if (!rows.empty()) rows.front().symbol = "macwindow";
             for (const auto& action : {"Reset Game", "Quit SoH"}) {
                 Row row;
                 row.key = row.title = action;
@@ -286,7 +385,7 @@ class MobileTouchMenu {
                                 window->GetGui()->GetGuiWindow("Console"))->Dispatch("reset");
                         }, nullptr);
                 };
-                rows.insert(rows.begin() + (quit ? 2 : 1), std::move(row));
+                rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(insertAt++), std::move(row));
             }
         }
         for (auto& row : rows) {
@@ -323,17 +422,9 @@ class MobileTouchMenu {
     void rowList(std::vector<Row>& rows, float u, Menu& menu) {
         bool moved = false;
         if (ready() && !rows.empty()) {
-            const bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
             const bool left = pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft);
             if (inDetail) {
-                if (back || left) {
-                    draftKey.clear();
-                    inDetail = enterDetail = false;
-                    ImGui::NavMoveRequestCancel();
-                    ImGui::SetWindowFocus();
-                }
-            } else if (back) {
-                menu.ToggleVisibility();
+                if (left) leaveDetail();
             } else {
                 int index = std::find_if(rows.begin(), rows.end(), [&](auto& row){return row.key == key;}) - rows.begin();
                 int step = int(pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown) ||
@@ -352,8 +443,12 @@ class MobileTouchMenu {
                 bool right = pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight);
                 if (!row.disabled && (right || ok || left)) {
                     if (row.kind == Kind::BoolToggle && row.onToggle) {
-                        bool value = ok ? !row.boolValue : right;
-                        setSwitch(row, value);
+                        if (right && row.embedded) {
+                            inDetail = enterDetail = true;
+                        } else {
+                            bool value = ok ? !row.boolValue : right;
+                            setSwitch(row, value);
+                        }
                     } else if (!left && (row.kind != Kind::Info || row.embedded)) {
                         inDetail = enterDetail = true;
                     }
@@ -388,8 +483,13 @@ class MobileTouchMenu {
             std::string subtitle = r.disabled ? "Unavailable" : toggle ? "" : r.subtitle;
             label(r.title,{p.x,p.y+h*(subtitle.empty()?.5f:.32f)}, w-u*(toggle ? 7.6f : 2.5f), u*.97f, color);
             if (!subtitle.empty()) label(subtitle,{p.x,p.y+h*.75f}, w-2.6f*u,u*.7f,muted);
-            if (toggle) pill({p.x+w-7.15f*u,p.y+u*.65f},u,r.boolValue);
-            if (pressed && toggle) setSwitch(r, !r.boolValue);
+            const float pillX = p.x + w - 7.15f * u;
+            if (toggle) pill({pillX, p.y+u*.65f}, u, r.boolValue);
+            if (pressed && toggle) {
+                if (!r.embedded || ImGui::GetIO().MousePos.x >= pillX - u * 0.4f) {
+                    setSwitch(r, !r.boolValue);
+                }
+            }
         }
         scrollList();
     }
@@ -400,17 +500,24 @@ class MobileTouchMenu {
         label(icon(r), {p.x,p.y+1.6f*u}, 3*u, 2.35f*u, white, true);
         label(r.title, {p.x+3.6f*u,p.y+1.6f*u}, width-3.7f*u, 1.39f*u, white);
         ImGui::Dummy({0,3.2f*u});
-        if ((r.kind != Kind::BoolToggle && !r.subtitle.empty()) || r.disabled) {
+        const bool resolution = r.kind == Kind::FloatSlider && r.widget && r.widget->cVar &&
+                                std::string_view(r.widget->cVar) == CVAR_INTERNAL_RESOLUTION;
+        if (r.disabled || (!resolution && r.kind != Kind::BoolToggle && !r.subtitle.empty())) {
             ImGui::TextWrapped("%s", r.disabled ? "Unavailable" : r.subtitle.c_str());
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, muted);
-        ImGui::TextWrapped("%s", (r.disabled && !r.disabledReason.empty() ? r.disabledReason : r.tooltip).c_str());
-        ImGui::PopStyleColor();
+        if (resolution) SohGui::DrawResolutionDimensions();
+        const auto description = [&]() {
+            ImGui::PushStyleColor(ImGuiCol_Text, muted);
+            ImGui::TextWrapped("%s", (r.disabled && !r.disabledReason.empty() ? r.disabledReason : r.tooltip).c_str());
+            ImGui::PopStyleColor();
+        };
+        if (!resolution || r.disabled) description();
         if (draftKey != r.key) draftKey.clear();
         if (r.disabled) return;
         ImGui::Spacing();
+        const bool activateTrack = enterDetail && (r.kind == Kind::IntSlider || r.kind == Kind::FloatSlider);
         if (enterDetail) {
-            ImGui::SetKeyboardFocusHere();
+            if (!activateTrack) ImGui::SetKeyboardFocusHere();
             ImGui::SetNavCursorVisible(true);
             enterDetail = false;
         }
@@ -426,7 +533,7 @@ class MobileTouchMenu {
         if (SohTV::saveNumber(r)) {
             int value = draftKey == r.key ? std::clamp(draftValue, r.intMin, r.intMax) : r.intValue;
             ImGui::SetNextItemWidth(width);
-            if (ImGui::SliderInt("##saveAmount", &value, r.intMin, r.intMax, "%d", ImGuiSliderFlags_AlwaysClamp)) {
+            if (UIWidgets::SettingsSlider("##saveAmount", &value, r.intMin, r.intMax, "%d", ImGuiSliderFlags_AlwaysClamp, activateTrack)) {
                 draftKey = r.key;
                 draftValue = value;
             }
@@ -449,7 +556,7 @@ class MobileTouchMenu {
         } else if (!r.widget && r.kind == Kind::IntSlider && r.onSetInt) {
             int v = r.intValue;
             ImGui::SetNextItemWidth(width);
-            if (ImGui::SliderInt("##amount", &v, r.intMin, r.intMax, "%d", ImGuiSliderFlags_AlwaysClamp))
+            if (UIWidgets::SettingsSlider("##amount", &v, r.intMin, r.intMax, "%d", ImGuiSliderFlags_AlwaysClamp, activateTrack))
                 r.onSetInt(v);
             if (ImGui::Button("Reset to Default", {width,2*u})) r.onSetInt(r.intDefault);
         } else if (r.kind == Kind::ComboChoice) {
@@ -464,15 +571,52 @@ class MobileTouchMenu {
                 ImGui::PopID();
             }
         } else if (r.kind == Kind::Action) {
-            if (ImGui::Button(r.title.c_str(), {width,2*u}) ) run(r, false, r.onAction);
+            if (ImGui::Button(r.title.c_str(), {width,2*u})) run(r, false, r.onAction);
         } else if (r.widget && (r.embedded || r.kind == Kind::IntSlider || r.kind == Kind::FloatSlider)) {
-            // Preserve SOH's exact ranges, step controls, shortcut capture and custom editors.
             auto widget = *r.widget;
             widget.sameLine = false;
             widget.preFunc = nullptr;
+            if (activateTrack && r.kind == Kind::IntSlider) {
+                auto options = std::make_shared<UIWidgets::IntSliderOptions>(
+                    *std::static_pointer_cast<UIWidgets::IntSliderOptions>(widget.options));
+                options->activateTrack = true;
+                widget.options = options;
+            } else if (resolution || (activateTrack && r.kind == Kind::FloatSlider)) {
+                auto options = std::make_shared<UIWidgets::FloatSliderOptions>(
+                    *std::static_pointer_cast<UIWidgets::FloatSliderOptions>(widget.options));
+                options->activateTrack = activateTrack;
+                if (resolution) {
+                    options->labelPosition = UIWidgets::LabelPositions::Within;
+                    options->size = {std::min(width, std::max(12.0f * u, width * 0.78f)), 0.0f};
+                    options->tooltip.clear();
+                }
+                widget.options = options;
+            }
             menu.MenuDrawItem(widget, menu.GetMenuThemeColor());
+            if (resolution) description();
         }
         scrollList();
+    }
+
+    static void drawOriginal(Menu& menu, const Page& page) {
+        auto& updates = MenuInit::GetUpdateFuncs();
+        if (updates.contains(page.header) && updates.at(page.header).contains(page.section))
+            for (auto& update : updates.at(page.header).at(page.section)) update();
+        auto& sidebar = menu.GetMenuEntries().at(page.header).sidebars.at(page.section);
+        ImGui::PushID(page.header.c_str());
+        ImGui::PushID(page.section.c_str());
+        ImGui::PushTextWrapPos(0);
+        int column = 0;
+        for (auto& widgets : sidebar.columnWidgets) {
+            ImGui::PushID(column++);
+            for (auto& widget : widgets) {
+                menu.MenuDrawItem(widget, menu.GetMenuThemeColor());
+            }
+            ImGui::PopID();
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::PopID();
+        ImGui::PopID();
     }
 
     void content(Menu& menu, const Page& page, float u, float height) {
@@ -480,17 +624,45 @@ class MobileTouchMenu {
         if (id != lastPage) {
             key.clear();
             draftKey.clear();
-            if (page.section == "Mod Menu") ModMenu_Refresh();
             inDetail = enterDetail = false;
+            if (page.section == "Mod Menu") ModMenu_Refresh();
             lastPage = id;
         }
         ImGui::PushID(id.c_str());
         const float w = ImGui::GetContentRegionAvail().x;
-        bool editors = page.header == "Dev Tools" || page.header == "Network" || page.header == "Randomizer" ||
+        bool editors = page.header == "Dev Tools" || page.header == "Network" ||
                        page.section == "Input Viewer" ||
                        page.section == "Cosmetics Editor" || page.section == "Audio Editor" ||
                        page.section == "Presets" || page.section == "Dual Screen";
-        if (editors) {
+        if (page.header == "Randomizer" && page.section == "Pools & Filters" && !randoPoolPages.empty()) {
+            ImGui::SetNextWindowScroll({0, 0});
+            ImGui::BeginChild("RandoPoolsPage", {0, height}, ImGuiChildFlags_NavFlattened,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            const int poolCount = static_cast<int>(randoPoolPages.size());
+            const auto [gap, pillW] = fitTabs(ImGui::GetContentRegionAvail().x, ImGui::GetStyle().ItemSpacing.x, poolCount);
+            const float pillH = u * 1.85f;
+            for (int i = 0; i < poolCount; ++i) {
+                if (i) ImGui::SameLine(0, gap);
+                auto p = ImGui::GetCursorScreenPos();
+                const auto& pool = randoPoolPages[i];
+                std::string labelText = pool.title;
+                int activeCount = 0;
+                if (pool.section == "Check Locations") activeCount = countCsvItems(CVAR_RANDOMIZER_SETTING("ExcludedLocations"));
+                else if (pool.section == "Tricks/Glitches") activeCount = countCsvItems(CVAR_RANDOMIZER_SETTING("EnabledTricks"));
+                if (activeCount > 0) labelText += " (" + std::to_string(activeCount) + ")";
+                if (cell(pool.section.c_str(), {pillW, pillH}, currentRandoPool == static_cast<size_t>(i), false, false, true)) {
+                    currentRandoPool = static_cast<size_t>(i);
+                }
+                label(labelText, {p.x + u * .2f, p.y + pillH * .5f}, pillW - u * .4f, u * .80f,
+                      currentRandoPool == static_cast<size_t>(i) ? white : muted, true);
+            }
+            ImGui::Spacing();
+            ImGui::BeginChild("RandoPoolWidgets", {0, 0}, ImGuiChildFlags_NavFlattened);
+            drawOriginal(menu, randoPoolPages[currentRandoPool]);
+            scrollList();
+            ImGui::EndChild();
+            ImGui::EndChild();
+        } else if (editors) {
             auto& entry = menu.GetMenuEntries().at(page.header);
             ImGui::BeginChild("Editor", {0,height}, ImGuiChildFlags_NavFlattened);
             std::string section = page.section;
@@ -500,8 +672,10 @@ class MobileTouchMenu {
                 if (!entry.sidebars.contains(selected)) selected = section;
                 ImGui::SetNextItemWidth(-1);
                 if (ImGui::BeginCombo("##tool", selected.c_str())) {
-                    for (auto& name : sections)
-                        if (name != "Save Editor" && ImGui::Selectable(name.c_str(), selected == name)) selected = name;
+                    for (auto& name : sections) {
+                        if (name == "Search" || name == "Save Editor") continue;
+                        if (ImGui::Selectable(name.c_str(), selected == name)) selected = name;
+                    }
                     ImGui::EndCombo();
                 }
                 section = selected;
@@ -522,14 +696,51 @@ class MobileTouchMenu {
         } else {
             auto rows = buildRows(menu,page);
             for (auto& row : rows) SohTV::normalizeSwitch(row);
+            const bool randoFilterable = page.header == "Randomizer" &&
+                (page.section == "World & Logic" || page.section == "Shuffles & Hints");
+            size_t modifiedCount = 0;
+            if (randoFilterable) {
+                for (const auto& r : rows) if (r.isModified) ++modifiedCount;
+            }
+            auto p = ImGui::GetCursorScreenPos();
+            if (randoFilterable) ImGui::SetNextWindowScroll({0, 0});
+            ImGui::BeginChild("Options", {w*.505f,height}, ImGuiChildFlags_NavFlattened,
+                              randoFilterable ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+                                              : ImGuiWindowFlags_None);
+            if (randoFilterable) {
+                auto& activeFilter = randoFilter[id];
+                const char* firstLabel = page.section == "World & Logic" ? "Logic" : "Shuffles";
+                const char* secondLabel = page.section == "World & Logic" ? "Dungeons" : "Hints";
+                std::string modLabel = modifiedCount > 0 ? ("Modified (" + std::to_string(modifiedCount) + ")") : "Modified";
+                const std::array<std::string, 4> labels = { "All", firstLabel, secondLabel, modLabel };
+                const auto [gap, fw] = fitTabs(ImGui::GetContentRegionAvail().x, ImGui::GetStyle().ItemSpacing.x, 4);
+                const float fh = u * 1.55f;
+                for (int fi = 0; fi < 4; ++fi) {
+                    if (fi) ImGui::SameLine(0, gap);
+                    auto fp = ImGui::GetCursorScreenPos();
+                    if (cell(("rf" + std::to_string(fi)).c_str(), {fw, fh}, activeFilter == fi, false, false, true)) {
+                        activeFilter = fi;
+                    }
+                    label(labels[fi], {fp.x + u * .15f, fp.y + fh * .5f}, fw - u * .3f, u * .72f,
+                          activeFilter == fi ? white : muted, true);
+                }
+                ImGui::Spacing();
+                if (activeFilter == 1) std::erase_if(rows, [](const Row& r) { return r.sourceBucket != 1; });
+                else if (activeFilter == 2) std::erase_if(rows, [](const Row& r) { return r.sourceBucket != 2; });
+                else if (activeFilter == 3) std::erase_if(rows, [](const Row& r) { return !r.isModified; });
+                ImGui::BeginChild("FilteredSettings", {0, 0}, ImGuiChildFlags_NavFlattened);
+            }
             countPage = id;
             rowCount = rows.size();
             if (!rows.empty() && std::none_of(rows.begin(), rows.end(), [&](auto& r){return r.key == key;}))
                 key = rows.front().key;
-            auto p = ImGui::GetCursorScreenPos();
-            ImGui::BeginChild("Options", {w*.505f,height}, ImGuiChildFlags_NavFlattened);
-            if (rows.empty()) ImGui::TextUnformatted("No settings available.");
+            if (rows.empty()) {
+                ImGui::TextUnformatted(randoFilterable && randoFilter[id] == 3
+                                           ? "All settings are at their defaults."
+                                           : "No settings available.");
+            }
             rowList(rows,u,menu);
+            if (randoFilterable) ImGui::EndChild();
             ImGui::EndChild();
             auto dl = ImGui::GetWindowDrawList();
             dl->AddLine({p.x+w*.52f,p.y},{p.x+w*.52f,p.y+height},IM_COL32(255,255,255,75),1.5f);
@@ -552,16 +763,92 @@ class MobileTouchMenu {
         }
         ImGui::PopID();
     }
+
+    void drawSearchPane(Menu& menu, float u, float height) {
+        if (focusSearch) {
+            ImGui::SetKeyboardFocusHere();
+            focusSearch = false;
+        }
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##mobileSearch", "Search settings", searchQuery, sizeof(searchQuery));
+        ImGui::Spacing();
+        const float w = ImGui::GetContentRegionAvail().x;
+        const float paneHeight = std::max(2.0f * u, height - ImGui::GetFrameHeightWithSpacing() - u * 0.4f);
+
+        std::vector<Row> matches;
+        if (searchQuery[0] != '\0') {
+            for (int t = 0; t < Count; ++t) {
+                if (t == Editor) continue;
+                for (const auto& p : pages[t]) {
+                    const bool isClassicEditor =
+                        p.header == "Dev Tools" || p.header == "Network" ||
+                        p.section == "Input Viewer" || p.section == "Cosmetics Editor" ||
+                        p.section == "Audio Editor" || p.section == "Presets" ||
+                        (p.header == "Randomizer" && p.section == "Pools & Filters");
+                    if (isClassicEditor) continue;
+                    auto pageRows = buildRows(menu, p);
+                    for (auto& r : pageRows) {
+                        SohTV::normalizeSwitch(r);
+                        if (ImStristr(r.title.c_str(), nullptr, searchQuery, nullptr) ||
+                            ImStristr(r.group.c_str(), nullptr, searchQuery, nullptr) ||
+                            ImStristr(p.title.c_str(), nullptr, searchQuery, nullptr)) {
+                            r.key = "search/" + p.header + "/" + p.section + "/" + r.key;
+                            r.group = std::string(names[t]) + "  /  " + p.title;
+                            matches.push_back(std::move(r));
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!matches.empty() && std::none_of(matches.begin(), matches.end(), [&](auto& r) { return r.key == key; }))
+            key = matches.front().key;
+        auto origin = ImGui::GetCursorScreenPos();
+        ImGui::BeginChild("SearchOptions", {w * .505f, paneHeight}, ImGuiChildFlags_NavFlattened);
+        if (searchQuery[0] == '\0') {
+            ImGui::TextUnformatted("Type a setting name to search across all menus.");
+        } else if (matches.empty()) {
+            ImGui::TextUnformatted("No matching settings.");
+        } else {
+            rowList(matches, u, menu);
+        }
+        ImGui::EndChild();
+        auto dl = ImGui::GetWindowDrawList();
+        dl->AddLine({origin.x + w * .52f, origin.y}, {origin.x + w * .52f, origin.y + paneHeight},
+                    IM_COL32(255, 255, 255, 75), 1.5f);
+        ImGui::SameLine(0, w * .035f);
+        ImGui::BeginChild("SearchDetail", {0, paneHeight}, ImGuiChildFlags_None,
+                          inDetail ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNavInputs);
+        if (enterDetail) ImGui::SetWindowFocus();
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(0)) inDetail = true;
+        for (auto& row : matches) {
+            if (row.key == key) {
+                if (detailKey != key) {
+                    ImGui::SetScrollY(0);
+                    detailKey = key;
+                }
+                ImGui::PushID(key.c_str());
+                detail(menu, row, u);
+                ImGui::PopID();
+                break;
+            }
+        }
+        ImGui::EndChild();
+    }
+
     std::map<std::string,std::string> editorPage;
+    std::map<std::string,int> randoFilter;
   public:
     void draw(Menu& menu, WidgetInfo& search) {
+        (void)search;
         auto& io = ImGui::GetIO();
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         if (previousFrame + 1 != ImGui::GetFrameCount()) {
             capture = nullptr;
             lastPage.clear();
             draftKey.clear();
-            inDetail = enterDetail = searching = false;
+            searchQuery[0] = '\0';
+            inDetail = enterDetail = searching = focusSearch = false;
         }
         previousFrame = ImGui::GetFrameCount();
         SohTV::g_begin_capture = [this](const std::string& title, std::function<bool()> fn) {
@@ -570,23 +857,35 @@ class MobileTouchMenu {
             armed = ImGui::GetTime() + .35;
             deadline = armed + 12;
         };
-        if (pages[System].empty()) catalog(menu);
+        refresh(menu, SohTV::editorTabs());
         if (pages[tab].empty()) return;
         const auto* viewport = ImGui::GetMainViewport();
         SohGui::MobileDialog card(OTRGlobals::Instance->fontStandardLargest, true);
         const float unit = ImGui::GetFontSize();
         ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
         ImGui::SetNextWindowSize({viewport->WorkSize.x * 0.9167f, viewport->WorkSize.y * 0.898f});
-        // The gradient is the only background layer, including at 0% opacity.
         ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0,0,0,0));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {unit * 0.28f, unit * 0.32f});
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, unit*.55f);
-        const bool visible = ImGui::Begin("SOH Settings##Mobile", nullptr,
+        ImGui::SetNextWindowScroll({0, 0});
+        const bool visible = ImGui::Begin("SoH Settings##Mobile", nullptr,
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-            ImGuiWindowFlags_NoDocking);
+            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollWithMouse);
         if (visible) {
             card.drawBackdrop();
 
+            const bool allow = !capture && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+                               !io.WantTextInput && !ImGui::IsMouseDown(0);
+            const unsigned shortcuts = MobileShortcuts::read(allow);
+            if (shortcuts & MobileShortcuts::Back) {
+                if (searching) {
+                    searching = false;
+                } else if (inDetail) {
+                    leaveDetail();
+                } else {
+                    closeMenu(menu);
+                }
+            }
             if (capture) {
                 const double now = ImGui::GetTime();
                 ImGui::Text("Binding: %s", captureTitle.c_str());
@@ -604,27 +903,34 @@ class MobileTouchMenu {
                 auto p = ImGui::GetCursorScreenPos();
                 const auto& active = pages[tab][selected[tab]];
                 float w = ImGui::GetContentRegionAvail().x;
-                label("SHIP OF HARKINIAN  /  SETTINGS", {p.x,p.y+u*.85f}, w*.55f, u*1.15f, white);
+                // Reserve the search and close buttons before fitting either text label.
+                const float textWidth = std::max(1.0f, w - 6.35f * u);
+                label("Ship of Harkinian", {p.x,p.y+u*.85f}, textWidth*.65f, u*1.15f, white);
                 std::string meta = active.title;
                 if (countPage == active.header + "/" + active.section + "/" + active.title)
                     meta += "  /  " + std::to_string(rowCount) + (rowCount == 1 ? " item" : " items");
-                label(searching ? "Search" : meta, {p.x+w*.60f,p.y+u*.85f}, w*.24f, u*.88f, paper,true);
+                label(searching ? "Search" : meta, {p.x+textWidth*.68f,p.y+u*.85f}, textWidth*.32f, u*.88f, paper,true);
                 ImGui::SetCursorScreenPos({p.x+w-6*u,p.y});
-                if (cell("Search",{2.8f*u,1.75f*u},searching)) searching = !searching;
+                if (cell("Search",{2.8f*u,1.75f*u},searching, false, false, true)) {
+                    searching = !searching;
+                    searchQuery[0] = '\0';
+                    key.clear();
+                    inDetail = enterDetail = false;
+                    focusSearch = searching;
+                }
                 label(ICON_FA_SEARCH,{p.x+w-6*u,p.y+.87f*u},2.8f*u,u,white,true);
                 ImGui::SameLine();
-                if (cell("Close",{2.8f*u,1.75f*u},false)) {
-                    menu.ToggleVisibility();
-                    if (!Ship::Context::GetRawInstance()->GetWindow()->GetGui()->GetMenuOrMenubarVisible())
-                        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+                if (cell("Close",{2.8f*u,1.75f*u},false, false, false, true)) {
+                    closeMenu(menu);
                 }
                 label(ICON_FA_TIMES,{p.x+w-2.9f*u,p.y+.87f*u},2.8f*u,u,white,true);
                 if (searching) {
-                    ImGui::BeginChild("SearchResults");
-                    menu.MenuDrawItem(search, menu.GetMenuThemeColor());
-                    ImGui::EndChild();
+                    drawSearchPane(menu, u, std::max(2 * u, ImGui::GetContentRegionAvail().y - 1.6f * u));
+                    auto footer = ImGui::GetCursorScreenPos();
+                    label("Type to filter      D-pad / stick: navigate      A: select      B: back",
+                          {footer.x, footer.y + .7f * u}, w, .76f * u, muted, true);
                 } else {
-                    navigation(u);
+                    navigation(u, (shortcuts & MobileShortcuts::Back) ? 0 : shortcuts);
                     ImGui::Spacing();
                     content(menu, pages[tab][selected[tab]], u, std::max(2*u,ImGui::GetContentRegionAvail().y-1.6f*u));
                     auto footer = ImGui::GetCursorScreenPos();

@@ -904,3 +904,112 @@ void SohMenu::AddMenuRandomizer() {
 }
 
 } // namespace SohGui
+
+#ifdef __TVOS__
+#include "soh/OTRGlobals.h"
+#include "TVSettingsRows.h"
+#include <cctype>
+
+namespace SohGui {
+std::string TVSeedValue() {
+    return CVarGetInteger(CVAR_RANDOMIZER_SETTING("ManualSeedEntry"), 0) ? seedString : "";
+}
+
+bool TVSeedLocked() {
+    return IsRandoGenerating() || CVarGetInteger(CVAR_GENERAL("OnFileSelectNameEntry"), 0) ||
+           CVarGetInteger(CVAR_SETTING("DisableChanges"), 0);
+}
+
+bool ValidTVSeed(const std::string& seed) {
+    return seed.size() < sizeof(seedString) &&
+           std::all_of(seed.begin(), seed.end(), [](unsigned char c) { return std::isalnum(c); });
+}
+
+void SetTVSeed(const std::string& seed) {
+    if (TVSeedLocked() || !ValidTVSeed(seed)) return;
+    std::copy(seed.begin(), seed.end(), seedString);
+    seedString[seed.size()] = 0;
+    CVarSetInteger(CVAR_RANDOMIZER_SETTING("ManualSeedEntry"), !seed.empty());
+    SohTV::saveCVars();
+}
+
+std::vector<SohTV::RowItem> BuildTVRandomizerPools() {
+    using namespace SohTV;
+    std::vector<RowItem> rows;
+    auto settings = Rando::Settings::GetInstance();
+    auto context = Rando::Context::GetInstance();
+    if (!settings || !context || IsRandoGenerating()) return rows;
+    for (auto* group : settings->GetOptionGroup(RSG_STARTING_INVENTORY).GetSubGroups()) {
+        for (const auto* option : group->GetOptions()) {
+            if (!option || option->IsHidden() || option->GetCVarName().empty() || option->GetOptionCount() < 2) continue;
+            RowItem row;
+            const std::string key = option->GetCVarName();
+            row.key = "starting/" + key;
+            row.title = option->GetName();
+            row.group = "Starting " + group->GetName();
+            row.tooltip = option->GetDescription();
+            row.kind = RowKind::ComboChoice;
+            for (size_t i = 0; i < option->GetOptionCount(); ++i) {
+                row.choiceKeys.push_back(static_cast<int32_t>(i));
+                row.choiceLabels.push_back(option->GetOptionText(i));
+            }
+            row.selectedChoiceIndex = std::clamp(CVarGetInteger(key.c_str(), option->GetMenuOptionDefault()),
+                                                 0, static_cast<int>(row.choiceKeys.size()) - 1);
+            row.subtitle = row.choiceLabels[row.selectedChoiceIndex];
+            row.onChoose = [key](int value) {
+                CVarSetInteger(key.c_str(), value);
+                saveCVars();
+            };
+            rows.push_back(std::move(row));
+        }
+    }
+
+    UpdateMenuLocations();
+    for (const auto& [area, checks] : RandomizerCheckObjects::GetAllRCObjectsByArea()) {
+        for (auto check : checks) {
+            if (!context->GetItemLocation(check)->IsVisible()) continue;
+            RowItem row;
+            row.key = "location/" + std::to_string(check);
+            row.title = Rando::StaticData::GetLocation(check)->GetName();
+            row.group = "Included checks / " + RandomizerCheckObjects::GetRCAreaName(area);
+            row.kind = RowKind::BoolToggle;
+            row.boolValue = !excludedLocations.contains(check);
+            row.onToggle = [check](bool include) {
+                if (include) excludedLocations.erase(check);
+                else excludedLocations.insert(check);
+                SaveExcludedLocations();
+            };
+            rows.push_back(std::move(row));
+        }
+    }
+
+    UpdateMenuTricks();
+    for (const auto& [area, tricks] : settings->mTricksByArea) {
+        for (auto trick : tricks) {
+            const auto& option = settings->GetTrickSetting(trick);
+            if (option.IsHidden()) continue;
+            RowItem row;
+            row.key = "trick/" + option.GetNameTag();
+            row.title = option.GetName();
+            row.group = "Tricks / " + Rando::Tricks::GetAreaName(area);
+            row.kind = RowKind::BoolToggle;
+            row.boolValue = enabledTricks.contains(trick);
+            row.tooltip = option.GetDescription();
+            row.onToggle = [trick](bool on) {
+                if (on) enabledTricks.insert(trick);
+                else enabledTricks.erase(trick);
+                SaveEnabledTricks();
+            };
+            rows.push_back(std::move(row));
+        }
+    }
+    if (TVSeedLocked()) {
+        for (auto& row : rows) {
+            row.disabled = true;
+            row.disabledReason = "Rules are locked during generation, name entry or race lock.";
+        }
+    }
+    return rows;
+}
+} // namespace SohGui
+#endif

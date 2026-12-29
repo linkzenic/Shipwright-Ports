@@ -5,6 +5,8 @@
 #include <ship/Context.h>
 #include <ship/window/Window.h>
 #include <ship/window/gui/Gui.h>
+#include <cmath>
+#include <cstring>
 #include <set>
 
 namespace SohTV {
@@ -42,10 +44,27 @@ static std::string formatSliderFloat(float value, const UIWidgets::FloatSliderOp
     return std::string(buf);
 }
 
+static bool hasIntFormatSpecifier(const char* fmt) {
+    if (!fmt) return false;
+    for (const char* p = fmt; *p; ++p) {
+        if (*p != '%') continue;
+        ++p;
+        if (*p == '%') continue;
+        while (*p && std::strchr("-+ #0123456789.*", *p)) ++p;
+        while (*p == 'h' || *p == 'l' || *p == 'z' || *p == 'j' || *p == 't') ++p;
+        if (*p && std::strchr("diuoxX", *p)) return true;
+    }
+    return false;
+}
+
 static std::string formatSliderInt(int32_t value, const UIWidgets::IntSliderOptions& opts, const std::string& rawName) {
     char buf[96] = {};
     if (opts.format && opts.format[0]) {
-        std::snprintf(buf, sizeof(buf), opts.format, value);
+        if (hasIntFormatSpecifier(opts.format)) {
+            std::snprintf(buf, sizeof(buf), opts.format, value);
+            return std::string(buf);
+        }
+        return std::string(opts.format);
     } else if (rawName.find("%%") != std::string::npos) {
         std::snprintf(buf, sizeof(buf), "%d%%", value);
     } else {
@@ -136,6 +155,8 @@ struct RowItem {
     bool disabled = false;
     std::string disabledReason;
     bool boolValue = false;
+    bool isModified = false;
+    uint8_t sourceBucket = 0;
 
     // Combo choices
     std::vector<int32_t> choiceKeys;
@@ -366,6 +387,7 @@ static void appendSidebarWidgets(std::vector<RowItem>& out,
                     bool cur = CVarGetInteger(w.cVar, opts->defaultValue ? 1 : 0) != 0;
                     item.kind = RowKind::BoolToggle;
                     item.boolValue = cur;
+                    item.isModified = (cur != opts->defaultValue);
                     item.subtitle = cur ? "On" : "Off";
                     item.onToggle = [wPtr](bool val) {
                         CVarSetInteger(wPtr->cVar, val ? 1 : 0);
@@ -401,6 +423,7 @@ static void appendSidebarWidgets(std::vector<RowItem>& out,
                         ++i;
                     }
                     item.selectedChoiceIndex = selIdx;
+                    item.isModified = (cur != static_cast<int32_t>(opts->defaultIndex));
                     item.subtitle = item.choiceLabels[selIdx];
                     item.onChoose = [wPtr, keys = item.choiceKeys](int chosenIdx) {
                         if (chosenIdx < 0 || chosenIdx >= static_cast<int>(keys.size())) return;
@@ -482,6 +505,7 @@ static void appendSidebarWidgets(std::vector<RowItem>& out,
                     int32_t cur = CVarGetInteger(w.cVar, opts->defaultValue);
                     item.kind = RowKind::IntSlider;
                     item.intValue = cur;
+                    item.isModified = (cur != opts->defaultValue);
                     item.intMin = opts->min;
                     item.intMax = opts->max;
                     item.intStep = std::max<int32_t>(1, opts->step);
@@ -523,6 +547,7 @@ static void appendSidebarWidgets(std::vector<RowItem>& out,
                     float cur = CVarGetFloat(w.cVar, opts->defaultValue);
                     item.kind = RowKind::FloatSlider;
                     item.floatValue = cur;
+                    item.isModified = (std::fabs(cur - opts->defaultValue) > 1e-4f);
                     item.floatMin = opts->min;
                     item.floatMax = opts->max;
                     item.floatStep = (opts->step > 0.0f) ? opts->step : (opts->isPercentage ? 0.05f : 0.1f);

@@ -865,6 +865,20 @@ public class MainActivity extends SDLActivity{
 
     // Signals C++ that the gamepad BACK/SELECT button was pressed, bypassing SDL.
     public native void nativeGamepadBackPressed();
+    private native void nativeMenuStick(float x, float rightX);
+    private native boolean nativeSettingsShortcut(int code);
+    private boolean leftTriggerHeld, rightTriggerHeld;
+
+    private void settingsTriggers(MotionEvent event) {
+        // Android pads can expose the same trigger as a button, a brake or a gas pedal.
+        float left = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
+        float right = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
+        if (!leftTriggerHeld && left >= .55f) nativeSettingsShortcut(KeyEvent.KEYCODE_BUTTON_L2);
+        if (!rightTriggerHeld && right >= .55f) nativeSettingsShortcut(KeyEvent.KEYCODE_BUTTON_R2);
+        leftTriggerHeld = left >= (leftTriggerHeld ? .30f : .55f);
+        rightTriggerHeld = right >= (rightTriggerHeld ? .30f : .55f);
+    }
+
     // Injects a directional menu nav key: dir 0=up 1=down 2=left 3=right.
     public native void nativeMenuNavKey(int dir, boolean pressed);
 
@@ -874,6 +888,8 @@ public class MainActivity extends SDLActivity{
 
     @Override
     protected void onDestroy() {
+        if (touchControlsMenuVisible) nativeMenuStick(0, 0);
+        leftTriggerHeld = rightTriggerHeld = false;
         updates.close();
         if (dualScreen != null) dualScreen.pause();
         activitySetupGate.close();
@@ -924,6 +940,7 @@ public class MainActivity extends SDLActivity{
             // SDL loses controller tracking after activity transitions; catch BACK at the activity level.
             boolean isGamepad = (event.getSource() & android.view.InputDevice.SOURCE_GAMEPAD) != 0
                              || (event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) != 0;
+            if (isGamepad && nativeSettingsShortcut(keyCode)) return true;
             if (keyCode == KeyEvent.KEYCODE_BUTTON_SELECT ||
                     (keyCode == KeyEvent.KEYCODE_BACK && isGamepad)) {
                 nativeGamepadBackPressed();
@@ -934,6 +951,12 @@ public class MainActivity extends SDLActivity{
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        // Some handhelds deliver stick events to the Activity even when SDL cannot
+        // poll the device. Keep SDL's normal delivery for gameplay and bindings.
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            nativeMenuStick(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Z));
+            if (touchControlsMenuVisible) settingsTriggers(event);
+        }
         if (dualScreen != null && dualScreen.motion(event)) {
             // Keep SDL's physical stick/hat state current; native gameplay input is gated while assigning.
             super.dispatchGenericMotionEvent(event);
@@ -1142,6 +1165,8 @@ public class MainActivity extends SDLActivity{
                 overlayView.dispatchTouchEvent(cancel);
                 cancel.recycle();
             }
+            nativeMenuStick(0, 0);
+            leftTriggerHeld = rightTriggerHeld = false;
             touchControlsMenuVisible = visible;
             updates.setMenuVisible(visible);
             applyTouchControlsVisibility();
