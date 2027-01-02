@@ -2,7 +2,7 @@ name: Android, iOS and tvOS Release Builds
 
 on:
   push:
-    branches: [ports-9.3.3-release.8]
+    branches: [ports-9.3.3-release.9]
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ jobs:
     secrets: inherit
 
   apple-support:
-    if: github.repository == 'linkzenic/Shipwright-Ports'
+    if: github.repository == 'linkzenic/Shipwright-Ports' && github.ref != 'refs/heads/ports-9.3.3-release.9'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -114,8 +114,8 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [android, apple]
-    if: github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' && github.ref == 'refs/heads/ports-9.3.3-release.8'
+    needs: android
+    if: github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' && github.ref == 'refs/heads/ports-9.3.3-release.9'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -123,7 +123,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: linkzenic/Shipwright-Ports
-      RELEASE_TAG: v9.3.3-ports.8
+      RELEASE_TAG: v9.3.3-ports.9
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -131,6 +131,13 @@ jobs:
           pattern: SOH-9.3.3-*
           path: release-assets
           merge-multiple: true
+      - name: Reuse verified Apple builds from ports.8
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          gh release download v9.3.3-ports.8 -R linkzenic/Shipwright-Ports -p 'Ship-of-Harkinian-9.3.3-ports.8-*-unsigned.ipa'
+          echo '1a3e63754587d244ad810219f6b064d1e314b18eb113cd8fd645dce534b61f70  Ship-of-Harkinian-9.3.3-ports.8-iOS-unsigned.ipa' | sha256sum -c -
+          echo 'db8736845c845d53fdce2ba10d05cfb662983d01cb9335c783fc03f7822a86b4  Ship-of-Harkinian-9.3.3-ports.8-tvOS-unsigned.ipa' | sha256sum -c -
       - name: Validate the three release assets
         run: |
           python3 - <<'PY'
@@ -162,14 +169,14 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
           test "$GITHUB_ACTOR" = linkzenic
-          test "$RELEASE_TAG" = v9.3.3-ports.8
+          test "$RELEASE_TAG" = v9.3.3-ports.9
           test "$RELEASE_TAG" = "v$(cat ports-version.txt)"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite it.'
             exit 1
           fi
-          mv release-assets/*.apk release-assets/Ship-of-Harkinian-9.3.3-ports.8-Android.apk
-          gh release create "$RELEASE_TAG" release-assets/*.apk release-assets/*.ipa --target "$GITHUB_SHA" --title 'Ship of Harkinian — 9.3.3-ports.8' --notes-file docs/releases/9.3.3-ports.8.md --draft
+          mv release-assets/*.apk release-assets/Ship-of-Harkinian-9.3.3-ports.9-Android.apk
+          gh release create "$RELEASE_TAG" release-assets/*.apk release-assets/*.ipa --target "$GITHUB_SHA" --title 'Ship of Harkinian — 9.3.3-ports.9' --notes-file docs/releases/9.3.3-ports.9.md --draft
           gh release view "$RELEASE_TAG" --json isDraft,targetCommitish,assets | jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and (.assets | length == 3 and all(.[]; .state == "uploaded" and .size > 0))'
           test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
           test "$GITHUB_ACTOR" = linkzenic

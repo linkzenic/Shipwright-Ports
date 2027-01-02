@@ -1,0 +1,56 @@
+diff --git a/src/fast/backends/gfx_sdl2.cpp b/src/fast/backends/gfx_sdl2.cpp
+index 00000000..11111111 100644
+--- a/src/fast/backends/gfx_sdl2.cpp
++++ b/src/fast/backends/gfx_sdl2.cpp
+@@ -23,6 +23,10 @@
+ #include <sys/time.h>
+ #endif
+
++#ifdef __ANDROID__
++#include <sched.h>
++#endif
++
+ #if FOR_WINDOWS
+ #include <GL/glew.h>
+ #include "SDL.h"
+@@ -731,13 +735,18 @@ void GfxWindowBackendSDL2::SyncFramerateWithTime() const {
+     uint64_t t = qpc_to_100ns(SDL_GetPerformanceCounter());
+
+     const int64_t next = previous_time + 10 * FRAME_INTERVAL_US_NUMERATOR / FRAME_INTERVAL_US_DENOMINATOR;
+-    int64_t left = next - t;
++    const int64_t remaining = next - t;
++    int64_t left = remaining;
+ #ifdef _WIN32
+     // We want to exit a bit early, so we can busy-wait the rest to never miss the deadline
+     left -= 15000UL;
+ #elif defined(__APPLE__)
+     // Use macOS scheduler interval on macOS. Don't trust sysctl on macOS
+     left -= 10000UL;
++#elif defined(__ANDROID__)
++    // Android nanosleep commonly oversleeps by 1.5-2.0 ms due to timer slack and EAS wakeups;
++    // wake early and finish the final stretch with a yield loop.
++    left -= 20000UL;
+ #elif defined(__OpenBSD__)
+     left -= mBsdTick * 10;
+ #endif
+@@ -759,8 +768,19 @@ void GfxWindowBackendSDL2::SyncFramerateWithTime() const {
+         YieldProcessor(); // TODO: Find a way for other compilers, OSes and architectures
+         t = qpc_to_100ns(SDL_GetPerformanceCounter());
+     }
++#elif defined(__ANDROID__)
++    if (remaining > 0) {
++        while (t < static_cast<uint64_t>(next)) {
++            sched_yield();
++            t = qpc_to_100ns(SDL_GetPerformanceCounter());
++        }
++    }
++#endif
++#ifdef __ANDROID__
++    if (remaining > 0 && t >= static_cast<uint64_t>(next) && t - static_cast<uint64_t>(next) < 50000) {
++#else
++    if (left > 0 && t - next < 10000) {
+ #endif
+-    if (left > 0 && t - next < 10000) {
+         // In case it takes some time for the application to wake up after sleep,
+         // or inaccurate mTimer,
+         // don't let that slow down the framerate.

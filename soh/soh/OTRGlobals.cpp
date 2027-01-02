@@ -1,6 +1,11 @@
 ﻿#include "OTRGlobals.h"
 #include "soh/Enhancements/controls/DualScreen.h"
 #include "OTRAudio.h"
+#ifdef __ANDROID__
+#include "AndroidAudioCadence.h"
+// Published and read under audio.mutex with the corresponding work request.
+static int androidAudioTarget = AndroidAudioCadence::Normal;
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -1017,7 +1022,12 @@ void OTRGlobals::Initialize() {
                                               CVarGetInteger(CVAR_SETTING("AutoCaptureMouse"), 1));
     context->GetWindow()->SetForceCursorVisibility(CVarGetInteger(CVAR_SETTING("CursorVisibility"), 0));
 
+#ifdef __ANDROID__
+    // Keep SDL open across frame-rate changes; only the producer threshold varies.
+    context->InitAudio({ .SampleRate = 32000, .SampleLength = 512, .DesiredBuffered = AndroidAudioCadence::Normal });
+#else
     context->InitAudio({ .SampleRate = 32000, .SampleLength = 1024, .DesiredBuffered = 1680 });
+#endif
 
     // The menu is set up before audio is initialized, so its list of available audio backends has to be
     // populated here rather than in Menu::InitElement (where the window backends are handled).
@@ -1247,7 +1257,12 @@ void OTRAudio_Thread() {
 #define NUM_AUDIO_CHANNELS 2
 
         int samples_left = AudioPlayer_Buffered();
-        u32 num_audio_samples = samples_left < AudioPlayer_GetDesiredBuffered() ? SAMPLES_HIGH : SAMPLES_LOW;
+#ifdef __ANDROID__
+        const int desired = androidAudioTarget;
+#else
+        const int desired = AudioPlayer_GetDesiredBuffered();
+#endif
+        u32 num_audio_samples = samples_left < desired ? SAMPLES_HIGH : SAMPLES_LOW;
 
         // 3 is the maximum authentic frame divisor.
         s16 audio_buffer[SAMPLES_HIGH * NUM_AUDIO_CHANNELS * 3];
@@ -2018,12 +2033,6 @@ void RunCommands(Gfx* Commands, int time, int step, int denom, int count) {
 
 // C->C++ Bridge
 extern "C" void Graph_ProcessGfxCommands(Gfx* commands) {
-    {
-        std::unique_lock<std::mutex> Lock(audio.mutex);
-        audio.processing = true;
-    }
-
-    audio.cv_to_thread.notify_one();
     int target_fps = OTRGlobals::Instance->GetInterpolationFPS();
     static int last_fps;
     static int last_update_rate;
@@ -2035,6 +2044,15 @@ extern "C" void Graph_ProcessGfxCommands(Gfx* commands) {
     if (target_fps == 20 || original_fps > target_fps) {
         fps = original_fps;
     }
+
+    {
+        std::unique_lock<std::mutex> Lock(audio.mutex);
+#ifdef __ANDROID__
+        androidAudioTarget = AndroidAudioCadence::Target(fps, original_fps);
+#endif
+        audio.processing = true;
+    }
+    audio.cv_to_thread.notify_one();
 
     if (last_fps != fps || last_update_rate != R_UPDATE_RATE) {
         time = 0;

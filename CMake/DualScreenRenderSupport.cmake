@@ -2,7 +2,7 @@
 find_package(Git REQUIRED)
 set(screen_patches libultraship-dual-screen)
 if(ANDROID)
-    list(APPEND screen_patches libultraship-vulkan libultraship-map-alpha)
+    list(APPEND screen_patches libultraship-vulkan libultraship-map-alpha libultraship-android-frame-pacing)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     list(APPEND screen_patches libultraship-duo-metal)
 endif()
