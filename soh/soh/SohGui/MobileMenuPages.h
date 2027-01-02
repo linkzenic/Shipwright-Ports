@@ -75,8 +75,9 @@ struct MobileMenuPages {
             auto& entry = menu.GetMenuEntries().at(header);
             for (const auto& section : entry.sidebarOrder) {
                 if (section == "Search") continue;
-                // Mobile groups the original timer widgets under HUD & Alerts.
-                if (header == "Enhancements" && section == "Timers") continue;
+                // HUD & Alerts owns the timing and statistics tools.
+                if (header == "Enhancements" &&
+                    (section == "Timers" || section == "Gameplay Stats" || section == "Time Splits")) continue;
                 if (header == "Randomizer") {
                     if (section == "General") {
                         pages[Rando].push_back({header, section, "Play & Seed"});
@@ -122,6 +123,8 @@ struct MobileMenuPages {
                 else
                     group.push_back({header, section, title});
                 if (section == "Controls") group.push_back({header, section, "Sticks & Gyro"});
+                if (header == "Enhancements" && section == "Quality of Life")
+                    group.push_back({header, section, "Remake Mode"});
             }
         }
         auto prioritize = [&](Tab category, const std::vector<std::string>& order) {
@@ -143,7 +146,7 @@ struct MobileMenuPages {
         prioritize(Rando, {"Play & Seed", "World & Logic", "Shuffles & Hints", "Pools & Filters", "Trackers & Tools"});
         prioritize(System, {"General", "Mods"});
         prioritize(Video, {"Display", "Dual Screen", "Visuals", "HUD & Alerts", "Controller HUD"});
-        prioritize(Gameplay, {"Quality of Life", "Items", "Fixes", "Skips & Speed"});
+        prioritize(Gameplay, {"Quality of Life", "Remake Mode", "Items", "Fixes", "Skips & Speed"});
         prioritize(Modes, {"Difficulty", "Minigames", "Extra Modes", "Presets"});
         if (pages[tab].empty()) tab = System;
         for (int i = 0; i < Count; i++)

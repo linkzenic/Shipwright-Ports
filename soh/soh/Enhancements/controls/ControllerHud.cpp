@@ -1,4 +1,8 @@
 #include "ControllerHud.h"
+#include "QuickSelect.h"
+#include "QuickSelectArt.h"
+#include "soh/Enhancements/RemakeMode.h"
+#include "soh/OTRGlobals.h"
 #include "ControllerHudLayout.h"
 #include "DualScreen.h"
 #include "ControllerHudBindings.h"
@@ -29,12 +33,14 @@
 #include <atomic>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
 
 extern "C" {
 #include "z64.h"
+#include "soh/Enhancements/ManualJump/ManualJump.h"
 #include "functions.h"
 #include "macros.h"
 #include "variables.h"
@@ -51,6 +57,16 @@ static std::array<bool, 3> sArtworkReady{};
 static std::atomic<bool> sNaviRequest{ false };
 static std::atomic<uint32_t> sNaviRequestTime{ 0 };
 static bool sNaviRightHeld = false;
+static uint32_t sJumpItems = 0;
+
+static bool JumpReplacesItem(int slot) {
+    if (slot < 1 || slot > 3 || !sJumpItems || TouchHud_IsActive() || !gPlayState ||
+        gPlayState->pauseCtx.state || gPlayState->pauseCtx.debugState ||
+        (GET_PLAYER(gPlayState) && (GET_PLAYER(gPlayState)->stateFlags2 & PLAYER_STATE2_OCARINA_PLAYING)))
+        return false;
+    const uint32_t masks[] = { 0, BTN_CLEFT, BTN_CDOWN, BTN_CRIGHT };
+    return (sJumpItems & masks[slot]) != 0;
+}
 static_assert(BTN_CUP == 8 && BTN_DRIGHT == 0x100 && BTN_CRIGHT == 1 && BTN_R == 0x10);
 
 static int SelectedStyle() {
@@ -101,14 +117,12 @@ static std::string LoadArt(const std::string& name, bool plate = false, bool bla
     const int size = shoulder ? 256 : plate ? 156 : width;
     std::vector<uint8_t> pixels(size * size * 4);
     if (shoulder) {
-        // Trace the original Restoration shoulder in display-space units. Each edge
-        // contributes an inward distance so the bevel stays even around the corners.
+        // A shallow shoulder with a long sweep into the right edge. Work in
+        // display proportions so the bevel stays even on the 16:7 plate.
         static constexpr struct { float x, y; } outline[] = {
-            { 2, 3 }, { 3, 1.7f }, { 5, 1.2f }, { 9, 1.2f }, { 19, 1.5f }, { 31, 2.2f },
-            { 44, 3.1f }, { 56, 4.3f }, { 69, 5.9f }, { 75, 7 }, { 81, 8 }, { 84, 9 },
-            { 87.5f, 10.2f }, { 90, 11.8f }, { 92.3f, 14.2f }, { 94, 17 }, { 95.5f, 20 },
-            { 97, 24 }, { 98, 28 }, { 98.5f, 33 }, { 98.3f, 35 }, { 97, 36.5f },
-            { 95, 37 }, { 5, 37 }, { 3, 36.6f }, { 2, 35.2f }, { 1.6f, 33 }, { 1.6f, 5 }
+            { 0, 5 }, { 0.5f, 3 }, { 2, 1 }, { 5, 0 }, { 18, 0 }, { 30, 0.5f },
+            { 41, 1.5f }, { 49, 3 }, { 55, 5.5f }, { 59, 8 }, { 62, 11 }, { 63.5f, 14 },
+            { 64, 17 }, { 64, 25 }, { 63.2f, 27 }, { 61, 28 }, { 3, 28 }, { 0.8f, 27 }, { 0, 25 }
         };
         struct InwardEdge { float nx, ny, offset; };
         std::array<InwardEdge, std::size(outline)> edges;
@@ -119,30 +133,23 @@ static std::string LoadArt(const std::string& name, bool plate = false, bool bla
             edges[i] = { nx, ny, -(nx * a.x + ny * a.y) };
         }
         for (int x = 0; x < size; ++x) {
-            const float px = (x + .5f) * 100.f / size;
+            const float px = (x + .5f) * 64.f / size;
             float top = 0.f;
             for (auto edge : edges)
                 if (edge.ny > 0.f) top = std::max(top, -(edge.nx * px + edge.offset) / edge.ny);
             for (int y = 0; y < size; ++y) {
-                const float py = (y + .5f) * 38.f / size;
+                const float py = (y + .5f) * 28.f / size;
                 float distance = 100.f;
                 for (auto edge : edges)
                     distance = std::min(distance, edge.nx * px + edge.ny * py + edge.offset);
-                // Round the corners within the existing shoulder silhouette.
-                constexpr float radius = 9.f;
-                const float dx = std::abs(px - 50.05f) - (48.45f - radius);
-                const float dy = std::abs(py - 19.1f) - (17.9f - radius);
-                const float cornerDistance = radius - std::hypot(std::max(dx, 0.f), std::max(dy, 0.f)) -
-                                             std::min(std::max(dx, dy), 0.f);
-                distance = std::min(distance, cornerDistance);
                 // Sample the face button from its transparent halo through its bright rim and
                 // inner bevel. Convert distance to atlas texels using the actual HUD plate sizes.
                 const float texelsPerUnit = (156.f / ControllerHud::Plate(ControllerHud::Restoration, 0).size) *
-                                            ControllerHud::Plate(ControllerHud::Restoration, 3).size / 100.f;
+                                            ControllerHud::Plate(ControllerHud::Restoration, 3).size / 64.f;
                 const float sample = std::clamp(5.f + distance * texelsPerUnit, 0.f, 76.f);
                 const int row = static_cast<int>(sample);
                 const float fraction = sample - row;
-                const float depth = std::clamp((py - top) / std::max(1.f, 36.f - top), 0.f, 1.f);
+                const float depth = std::clamp((py - top) / std::max(1.f, 28.f - top), 0.f, 1.f);
                 const float lighting = depth * depth * (3.f - 2.f * depth);
                 auto* pixel = pixels.data() + 4 * (y * size + x);
                 auto component = [&](int sy, int channel) { return image[4 * (sy * width + 190 + 78) + channel]; };
@@ -222,7 +229,7 @@ static bool Ready(int style) {
 static ControllerHud::Rect ScreenRect(int style, int slot, bool item) {
     const bool windDashboard = style == ControllerHud::WindWaker && DualScreen_HudTarget();
     if (windDashboard) style = ControllerHud::Restoration;
-    auto rect = item ? ControllerHud::Item(style, slot) : ControllerHud::Plate(style, slot);
+    auto rect = item ? ControllerHud::Item(style, slot, windDashboard) : ControllerHud::Plate(style, slot, windDashboard);
     if (windDashboard && !item && (slot < 4 || slot == 9)) {
         // Center WWHD's native button artwork on the shared dashboard anchors.
         const int size = ControllerHud::Plate(ControllerHud::WindWaker, slot).size;
@@ -234,11 +241,11 @@ static ControllerHud::Rect ScreenRect(int style, int slot, bool item) {
         // WWHD places the R item inside its shoulder plate. Ammo follows the item.
         const int insetY = ControllerHud::Item(ControllerHud::WindWaker, slot).y -
                            ControllerHud::Plate(ControllerHud::WindWaker, slot).y;
-        rect.y = ControllerHud::Plate(style, slot).y + insetY;
+        rect.y = ControllerHud::Plate(style, slot, true).y + insetY;
     }
     const bool paused = gPlayState && (gPlayState->pauseCtx.state || gPlayState->pauseCtx.debugState);
     rect = ControllerHud::PausePosition(rect, style, slot, paused);
-    if (style == ControllerHud::Restoration && item && slot >= 0 && slot <= 3) {
+    if (windDashboard && item && slot >= 0 && slot <= 3) {
         const int smaller = std::max(1, static_cast<int>(std::round(rect.size * .81f)));
         rect.x += (rect.size - smaller) / 2;
         const auto equipped = gSaveContext.equips.buttonItems[slot];
@@ -307,8 +314,9 @@ static const char* LabelArt(const char* label) {
     stbtt_fontinfo info{};
     if (!font || !font->Data || !stbtt_InitFont(&info, reinterpret_cast<const unsigned char*>(font->Data), 0))
         return nullptr;
-    constexpr int size = 128;
-    std::array<uint8_t, size * size> mask{};
+    const int size = std::strlen(label) > 3 ? 1024 : 128;
+    constexpr int height = 128;
+    std::vector<uint8_t> mask(size * height);
     const float scale = stbtt_ScaleForPixelHeight(&info, 75.f);
     int total = 0;
     for (const char* c = label; *c; ++c) {
@@ -322,7 +330,7 @@ static const char* LabelArt(const char* label) {
         stbtt_GetCodepointBitmapBox(&info, *c, scale, scale, &x0, &y0, &x1, &y1);
         stbtt_GetCodepointHMetrics(&info, *c, &advance, &bearing);
         const int x = pen + x0, y = 91 + y0;
-        if (x >= 0 && y >= 0 && x + x1 - x0 <= size && y + y1 - y0 <= size) {
+        if (x >= 0 && y >= 0 && x + x1 - x0 <= size && y + y1 - y0 <= height) {
             stbtt_MakeCodepointBitmap(&info, mask.data() + y * size + x, x1 - x0, y1 - y0, size, scale, scale, *c);
         }
         pen += int(advance * scale);
@@ -334,17 +342,18 @@ static const char* LabelArt(const char* label) {
     auto texture = std::make_shared<Fast::Texture>(init);
     texture->Type = Fast::TextureType::RGBA32bpp;
     texture->Flags = TEX_FLAG_LOAD_AS_IMG;
-    texture->Width = texture->Height = size;
-    texture->ImageDataSize = size * size * 4;
+    texture->Width = size;
+    texture->Height = height;
+    texture->ImageDataSize = size * height * 4;
     texture->ImageData = new uint8_t[texture->ImageDataSize]();
-    for (int y = 0; y < size; ++y) {
+    for (int y = 0; y < height; ++y) {
         for (int x = 0; x < size; ++x) {
             const int index = y * size + x;
             int opacity = mask[index];
             for (int dy = -2; dy <= 2; ++dy) {
                 for (int dx = -2; dx <= 2; ++dx) {
                     opacity = std::max<int>(
-                        opacity, mask[std::clamp(y + dy, 0, size - 1) * size + std::clamp(x + dx, 0, size - 1)]);
+                        opacity, mask[std::clamp(y + dy, 0, height - 1) * size + std::clamp(x + dx, 0, size - 1)]);
                 }
             }
             if (!opacity)
@@ -357,6 +366,83 @@ static const char* LabelArt(const char* label) {
     }
     manager->CacheExternalResource(path, texture);
     return cache.emplace(label, "__OTR__" + path).first->second.c_str();
+}
+
+// Build each piece once, at 4x HUD resolution. Scrolling only moves the cursor;
+// it never generates new textures for an item or animation frame.
+static const char* SelectorTexture(int key, int width, int height, int palette = 0) {
+    static std::array<std::string, 4 + QuickSelectArt::paletteCount> paths;
+    const int id = palette ? 4 + palette : key;
+    auto& path = paths.at(id);
+    if (!path.empty()) return path.c_str();
+    auto init = std::make_shared<Ship::ResourceInitData>();
+    init->Path = "controller-hud/generated/quick-select-" + std::to_string(id);
+    init->Type = static_cast<uint32_t>(Fast::ResourceType::Texture);
+    auto texture = std::make_shared<Fast::Texture>(init);
+    texture->Type = Fast::TextureType::RGBA32bpp;
+    texture->Flags = TEX_FLAG_LOAD_AS_IMG;
+    texture->Width = width * 4;
+    texture->Height = height * 4;
+    texture->ImageDataSize = texture->Width * texture->Height * 4;
+    texture->ImageData = new uint8_t[texture->ImageDataSize];
+    for (int py = 0; py < texture->Height; ++py) {
+        for (int px = 0; px < texture->Width; ++px) {
+            float x = (px + .5f) / 4 - width * .5f, y = (py + .5f) / 4 - height * .5f;
+            auto c = QuickSelectArt::Sample(key, x, y, palette);
+            auto* pixel = texture->ImageData + (py * texture->Width + px) * 4;
+            pixel[0] = c.r;
+            pixel[1] = c.g;
+            pixel[2] = c.b;
+            pixel[3] = c.a;
+        }
+    }
+    Ship::Context::GetRawInstance()->GetResourceManager()->CacheExternalResource(init->Path, texture);
+    path = "__OTR__" + init->Path;
+    return path.c_str();
+}
+
+extern "C" const char* QuickSelect_Tile(int equipped, int palette) {
+    if (equipped || palette < 0 || palette >= QuickSelectArt::paletteCount) palette = 0;
+    return SelectorTexture(equipped ? 1 : 0, 32, 32, palette);
+}
+
+extern "C" void QuickSelect_DrawFrame(PlayState* play, int index, int count, int recent, int pitch, int scale) {
+    OPEN_DISPS(play->state.gfxCtx);
+    auto scaled = [scale](int v) { return QuickSelect_Scale(v, scale); };
+    auto row = [&](int y) { return QS_CENTER_Y + scaled(y - QS_CENTER_Y); };
+    auto layer = [&](const char* art, int cx, int cy, int w, int h, bool flip = false) {
+        if (!art) return;
+        cy = row(cy);
+        w = scaled(w);
+        h = scaled(h);
+        gDPPipeSync(OVERLAY_DISP++);
+        gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
+        gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, 255);
+        gDPLoadTextureBlock(OVERLAY_DISP++, art, G_IM_FMT_RGBA, G_IM_SIZ_32b, 32, 32, 0, G_TX_CLAMP,
+                            G_TX_CLAMP, 0, 0, 0, 0);
+        int step = (32 << 10) / w;
+        gSPWideTextureRectangle(OVERLAY_DISP++, cx*4-w*2, cy*4-h*2, cx*4+w*2, cy*4+h*2,
+                                G_TX_RENDERTILE, flip ? 31*32 : 0, 0, flip ? -step : step, (32 << 10) / h);
+    };
+    layer(SelectorTexture(2,32,32), 160, QS_CENTER_Y, 35, 35);
+    int arrow = (pitch + 1) / 2;
+    layer(SelectorTexture(3,32,32), 160-arrow, QS_CENTER_Y, 9, 16, true);
+    layer(SelectorTexture(3,32,32), 160+arrow, QS_CENTER_Y, 9, 16);
+    layer(SelectorTexture(4,32,32), 160, 54, 140, 16);
+    layer(LabelArt(recent ? "Recently Selected" : "By Type"), 160, 54, 132, 16);
+    layer(LabelArt("Sort: D-pad Down"), 160, 68, 106, 13);
+    layer(SelectorTexture(4,32,32), 160, 160, 156, 21);
+    layer(LabelArt("Release to select"), 160, 190, 110, 14);
+    gDPPipeSync(OVERLAY_DISP++);
+    gDPSetCombineMode(OVERLAY_DISP++, G_CC_PRIMITIVE, G_CC_PRIMITIVE);
+    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 6, 13, 23, 195);
+    int start = 160 - scaled(21);
+    gDPFillWideRectangle(OVERLAY_DISP++, start, row(175), 160 + scaled(21), row(177));
+    int pos = start + (scaled(21)*2 - scaled(6)) * index / std::max(1, count - 1);
+    gDPPipeSync(OVERLAY_DISP++);
+    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 245, 191, 255);
+    gDPFillWideRectangle(OVERLAY_DISP++, pos, row(175), pos + scaled(6), row(177));
+    CLOSE_DISPS(play->state.gfxCtx);
 }
 
 static void DrawMagicLayer(PlayState* play, int x, int y, int width, int r, int g, int b, int alpha, float amount,
@@ -419,7 +505,7 @@ extern "C" void ControllerHud_DrawMagicFill(PlayState* play, int x, int y, int w
 static void DrawLabel(PlayState* play, int style, int slot, int alpha) {
     if (style == ControllerHud::WindWaker && CVarGetInteger(kWindLabels, 0) != 2)
         return;
-    const bool occupied = slot == 9 || (slot < 4 && gSaveContext.equips.buttonItems[slot] < 0xF0);
+    const bool occupied = slot == 9 || (slot < 4 && !JumpReplacesItem(slot) && QuickSelect_Item(slot, gSaveContext.equips.buttonItems[slot]) < 0xF0);
     if (style == ControllerHud::WindWaker && !occupied && CVarGetInteger(kLabels, 0) < 2)
         return;
     const char* art = LabelArt(Label(style, slot));
@@ -446,7 +532,7 @@ static void DrawPlate(PlayState* play, int style, int slot, int alpha) {
     auto rect = ScreenRect(style, slot, false);
     if (style == ControllerHud::WindWaker && slot == 3)
         --rect.y;
-    const int height = style == ControllerHud::Restoration && slot == 3 ? 9 : rect.size;
+    const int height = ControllerHud::PlateHeight(style, slot, rect.size);
     const char* art = Art(style, slot);
     if (!art || !alpha)
         return;
@@ -492,12 +578,24 @@ extern "C" int ControllerHud_CompactMagicBar() {
     return DualScreen_HudTarget() || ControllerHud::CompactMagicBar(VisualStyle());
 }
 
+extern "C" int QuickSelect_InputBlocked(int starting) {
+    const auto context = Ship::Context::GetRawInstance();
+    const auto deck = context->GetControlDeck();
+    // A disconnect looks like a shoulder release. Cancel it instead of committing.
+    static size_t initialPads = 0;
+    const auto pads = deck->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(0).size();
+    if (starting) initialPads = pads;
+    return initialPads != pads || context->GetWindow()->GetGui()->GetMenuOrMenubarVisible() ||
+           deck->GamepadGameInputBlocked();
+}
+
 extern "C" int ControllerHud_ItemHidden(int slot) {
+    if (JumpReplacesItem(slot)) return 1;
     if (ItemStyle() == ControllerHud::Original)
         return 0;
     if (ControllerHud_OcarinaSlot() < 0 || slot < 0 || slot > 7 || slot == ControllerHud_OcarinaSlot())
         return 0;
-    const auto item = gSaveContext.equips.buttonItems[slot];
+    const auto item = QuickSelect_Item(slot, gSaveContext.equips.buttonItems[slot]);
     return slot == 7 || item == ITEM_OCARINA_FAIRY || item == ITEM_OCARINA_TIME;
 }
 
@@ -516,6 +614,8 @@ extern "C" uint16_t ControllerHud_AssignableDpadButtons() {
 }
 
 extern "C" uint8_t ControllerHud_EffectiveItem(int slot, uint8_t original, int forUse) {
+    // A different input (keyboard, touch or stick) can still use this slot.
+    if (forUse && JumpReplacesItem(slot)) return original;
     if (!forUse && ItemStyle() == ControllerHud::Original)
         return original;
     if (ControllerHud_OcarinaSlot() < 0)
@@ -780,8 +880,12 @@ extern "C" int ControllerHud_DrawAmmo(PlayState* play, int slot, void* tens, voi
     auto rect = ScreenRect(style, slot, false);
     const int size = style == ControllerHud::Restoration || slot >= 4 ? 5 : 6;
     if (style == ControllerHud::Restoration) {
-        rect.x += slot >= 4 ? 6 : 7;
-        rect.y += slot >= 4 ? 10 : slot == 3 ? 2 : 11;
+        if (slot < 4) {
+            rect = ControllerHud::RestorationAmmo(ScreenRect(style, slot, true), size);
+        } else {
+            rect.x += 6;
+            rect.y += 10;
+        }
     }
     int ammoX = rect.x * 4;
     int ammoY = rect.y * 4;
@@ -811,14 +915,28 @@ static bool MatchHudBindings() {
 
 extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
     const int style = ItemStyle();
-    if (style == ControllerHud::Original || (!TouchHud_IsActive() && !sArtworkReady[style])) {
+    const bool themed = style != ControllerHud::Original && (TouchHud_IsActive() || sArtworkReady[style]);
+    const bool paused = gPlayState && (gPlayState->pauseCtx.state || gPlayState->pauseCtx.debugState);
+    const bool ocarina = gPlayState && GET_PLAYER(gPlayState) && (GET_PLAYER(gPlayState)->stateFlags2 & PLAYER_STATE2_OCARINA_PLAYING);
+    sJumpItems = 0;
+    const bool jump = gPlayState && !paused && !ocarina && RemakeMode_Active() && RemakeMode_ManualJump();
+    if (!themed) {
         sNaviRequest = false;
         sNaviRightHeld = false;
-        return buttons;
+        if (!jump) return buttons;
     }
-    if (MatchHudBindings() && CVarGetInteger("gSimulatedInputLag", 0) == 0) {
+    const bool preset = themed && MatchHudBindings();
+    if ((preset || jump) && CVarGetInteger("gSimulatedInputLag", 0) == 0) {
         const auto deck = Ship::Context::GetRawInstance()->GetControlDeck();
         auto gamepads = deck->GetConnectedPhysicalDeviceManager()->GetConnectedSDLGamepadsForPort(0);
+        const auto jumpButton = SDL_CONTROLLER_BUTTON_X;
+        bool overrideJump = false;
+        if (jump && !deck->GamepadGameInputBlocked()) {
+            for (const auto& [id, pad] : gamepads) {
+                if (SDL_GameControllerGetType(pad) != SDL_CONTROLLER_TYPE_VIRTUAL && SDL_GameControllerHasButton(pad, jumpButton))
+                    overrideJump = true;
+            }
+        }
         const bool swapped = CVarGetInteger(style == ControllerHud::WindWaker ? kWindLabels : kLabels, 0) == 1;
         const std::pair<SDL_GameControllerButton, uint32_t> bindings[] = {
             { SDL_CONTROLLER_BUTTON_A, swapped ? BTN_B : BTN_A },
@@ -836,7 +954,7 @@ extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
         auto presetGamepads = gamepads;
         for (auto it = presetGamepads.begin(); it != presetGamepads.end();) {
             auto* pad = it->second;
-            const bool supported = SDL_GameControllerGetType(pad) != SDL_CONTROLLER_TYPE_VIRTUAL &&
+            const bool supported = preset && SDL_GameControllerGetType(pad) != SDL_CONTROLLER_TYPE_VIRTUAL &&
                 SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) &&
                 SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) &&
                 (SDL_GameControllerHasButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK) ||
@@ -847,18 +965,26 @@ extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
             if (supported) ++it;
             else it = presetGamepads.erase(it);
         }
-        if (!presetGamepads.empty()) {
+        if (!presetGamepads.empty() || overrideJump) {
             static size_t reportedCount = 0;
             if (reportedCount != presetGamepads.size()) {
                 reportedCount = presetGamepads.size();
                 SPDLOG_INFO("Controller HUD preset applied to {} physical controller(s)", presetGamepads.size());
             }
-            uint32_t mapped = ControllerHud::PreserveCustomButtons(buttons);
+            uint32_t mapped = overrideJump ? 0 : ControllerHud::PreserveCustomButtons(buttons);
             if (!deck->GamepadGameInputBlocked()) {
+                if (overrideJump) {
+                    for (const auto& [id, pad] : gamepads)
+                        if (SDL_GameControllerGetType(pad) != SDL_CONTROLLER_TYPE_VIRTUAL &&
+                            SDL_GameControllerGetButton(pad, jumpButton)) mapped |= BTN_CUSTOM_JUMP;
+                }
                 for (const auto& [id, pad] : presetGamepads) {
-                    for (const auto& [physical, logical] : bindings)
-                        if (SDL_GameControllerGetButton(pad, physical))
+                    for (const auto& [physical, logical] : bindings) {
+                        if (overrideJump && physical == jumpButton)
+                            sJumpItems |= logical;
+                        else if (SDL_GameControllerGetButton(pad, physical))
                             mapped |= logical;
+                    }
                     const auto fairy = SDL_GameControllerHasButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK)
                                            ? SDL_CONTROLLER_BUTTON_RIGHTSTICK
                                            : SDL_CONTROLLER_BUTTON_BACK;
@@ -870,10 +996,28 @@ extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
                         mapped |= ControllerHud::Shoulder(true, true);
                 }
             }
+            // Match the SDLButtonToButtonMapping ID without changing the saved controller config.
+            const auto suffix = "-SDLB" + std::to_string(jumpButton);
             for (const auto& [mask, button] : deck->GetControllerByPort(0)->GetAllButtons()) {
                 for (const auto& [id, mapping] : button->GetAllButtonMappings()) {
                     const auto axis = std::dynamic_pointer_cast<Ship::SDLAxisDirectionToButtonMapping>(mapping);
                     const auto digital = std::dynamic_pointer_cast<Ship::SDLButtonToButtonMapping>(mapping);
+                    if (overrideJump && mapping->GetPhysicalDeviceType() == Ship::SDLGamepad) {
+                        const bool chosen = digital && id.size() >= suffix.size() &&
+                                            id.compare(id.size() - suffix.size(), suffix.size(), suffix) == 0;
+                        if (chosen || mask == BTN_CUSTOM_JUMP) {
+                            for (const auto& [instanceId, pad] : gamepads) {
+                                if (SDL_GameControllerGetType(pad) == SDL_CONTROLLER_TYPE_VIRTUAL ||
+                                    !SDL_GameControllerHasButton(pad, jumpButton)) {
+                                    if (digital) digital->UpdatePadForDevice(mapped, pad);
+                                    else if (axis) axis->UpdatePadForDevice(mapped, pad);
+                                } else if (chosen && presetGamepads.empty()) {
+                                    sJumpItems |= mask;
+                                }
+                            }
+                            continue;
+                        }
+                    }
                     if (mapping->GetPhysicalDeviceType() != Ship::SDLGamepad ||
                         (axis && axis->AxisIsStick()) || ControllerHud::PreserveCustomButtons(mask)) {
                         mapping->UpdatePad(mapped);
@@ -890,8 +1034,7 @@ extern "C" uint32_t ControllerHud_MapButtons(uint32_t buttons) {
             buttons = mapped;
         }
     }
-    const bool paused = gPlayState && (gPlayState->pauseCtx.state || gPlayState->pauseCtx.debugState);
-    const bool ocarina = gPlayState && (GET_PLAYER(gPlayState)->stateFlags2 & PLAYER_STATE2_OCARINA_PLAYING);
+    if (!themed) return buttons;
     const bool calling = gPlayState && gPlayState->interfaceCtx.naviCalling;
     const bool right = (buttons & BTN_DRIGHT) != 0;
     if (ControllerHud::DpadNavi(style) && calling && !ocarina && !paused && right && !sNaviRightHeld) {

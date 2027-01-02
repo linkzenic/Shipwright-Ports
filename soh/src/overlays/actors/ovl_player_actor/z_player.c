@@ -1,4 +1,5 @@
 #include "soh/Enhancements/controls/ControllerHud.h"
+#include "soh/Enhancements/controls/QuickSelect.h"
 /*
  * File: z_player.c
  * Overlay: ovl_player_actor
@@ -6,6 +7,7 @@
  */
 
 #include <libultraship/libultra.h>
+#include "soh/Enhancements/RemakeMode.h"
 #include "global.h"
 #include "soh/Enhancements/ManualJump/ManualJump.h"
 #include "soh/Enhancements/controls/TouchHud.h"
@@ -2484,7 +2486,7 @@ s32 Player_GetItemOnButton(PlayState* play, s32 index) {
     } else if (index == 2) {
         item = C_BTN_ITEM(1);
     } else if (index == 3) {
-        item = C_BTN_ITEM(2);
+        item = QuickSelect_Item(3, C_BTN_ITEM(2));
     } else if (index == 4) {
         item = DPAD_ITEM(0);
     } else if (index == 5) {
@@ -3340,6 +3342,7 @@ s32 Player_SetupAction(PlayState* play, Player* this, PlayerActionFunc actionFun
     }
 
     this->actionFunc = actionFunc;
+    this->rollDash = false;
 
     if ((this->itemAction != this->heldItemAction) &&
         (!(flags & 1) || !(this->stateFlags1 & PLAYER_STATE1_SHIELDING))) {
@@ -6342,8 +6345,27 @@ s32 func_8083BBA0(Player* this, PlayState* play) {
     return 0;
 }
 
+static bool Player_CanRollDash(Player* this, PlayState* play) {
+    return this == GET_PLAYER(play) && CHECK_BTN_ALL(sControlInput->cur.button, BTN_A) &&
+           (this->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && (sFloorType != 7) &&
+           !(this->stateFlags1 & (PLAYER_STATE1_IN_WATER | PLAYER_STATE1_CARRYING_ACTOR | PLAYER_STATE1_ON_HORSE |
+                                  PLAYER_STATE1_SHIELDING | PLAYER_STATE1_FIRST_PERSON)) &&
+           !Player_IsZTargeting(this) && !Player_InCsMode(play) &&
+           RemakeMode_RollDash() && !CVarGetInteger(CVAR_SETTING("DisableChanges"), 0);
+}
+
+static f32 Player_RollDashSpeed(Player* this, PlayState* play, f32 speedTarget) {
+    if (this->rollDash && (speedTarget <= 0.0f || !Player_CanRollDash(this, play))) {
+        this->rollDash = false;
+    }
+    // Match the roll's movement multiplier without accumulating velocity.
+    return this->rollDash ? speedTarget * 1.5f : speedTarget;
+}
+
 void Player_SetupRoll(Player* this, PlayState* play) {
     Player_SetupAction(play, this, Player_Action_Roll, 0);
+    // A chained roll can restart the animation without changing the action.
+    this->rollDash = CHECK_BTN_ALL(sControlInput->press.button, BTN_A) && Player_CanRollDash(this, play);
     LinkAnimation_PlayOnceSetSpeed(play, &this->skelAnime,
                                    GET_PLAYER_ANIM(PLAYER_ANIMGROUP_landing_roll, this->modelAnimType),
                                    1.25f * sWaterSpeedFactor);
@@ -8912,6 +8934,8 @@ void Player_Action_80842180(Player* this, PlayState* play) {
 
         Player_GetMovementSpeedAndYaw(this, &speedTarget, &yawTarget, SPEED_MODE_CURVED, play);
 
+        speedTarget = Player_RollDashSpeed(this, play, speedTarget);
+
         if (!func_8083C484(this, &speedTarget, &yawTarget)) {
             if (GameInteractor_Should(VB_PLAYER_MODIFY_RUN_SPEED, true, this, &speedTarget, &yawTarget)) {
                 func_8083DF68(this, speedTarget, yawTarget);
@@ -9773,6 +9797,7 @@ void Player_Action_8084411C(Player* this, PlayState* play) {
         } else if ((this->fallDistance < 800) && (this->controlStickDirections[this->controlStickDataIndex] == 0) &&
                    !(this->stateFlags1 & PLAYER_STATE1_CARRYING_ACTOR)) {
             Player_SetupRoll(this, play);
+            this->rollDash = false; // Automatic landing roll.
             return;
         }
 
@@ -9809,6 +9834,9 @@ void Player_Action_Roll(Player* this, PlayState* play) {
     s16 yawTarget;
 
     this->stateFlags2 |= PLAYER_STATE2_DISABLE_ROTATION_Z_TARGET;
+    if (this->rollDash && !Player_CanRollDash(this, play)) {
+        this->rollDash = false;
+    }
 
     ocCollidedActor = NULL;
     animDone = LinkAnimation_Update(play, &this->skelAnime);
@@ -9859,6 +9887,7 @@ void Player_Action_Roll(Player* this, PlayState* play) {
                     Player_PlaySfx(this, NA_SE_PL_BODY_HIT);
                     Player_PlayVoiceSfx(this, NA_SE_VO_LI_CLIMB_END);
                     this->av2.bonked = 1;
+                    this->rollDash = false;
 
                     gSaveContext.ship.stats.count[COUNT_BONKS]++;
                     GameInteractor_ExecuteOnPlayerBonk();
@@ -9873,6 +9902,13 @@ void Player_Action_Roll(Player* this, PlayState* play) {
 
             if ((this->skelAnime.curFrame < 15.0f) || !Player_ActionHandler_7(this, play)) {
                 if (this->skelAnime.curFrame >= 20.0f) {
+                    if (this->rollDash &&
+                        Player_GetMovementSpeedAndYaw(this, &speedTarget, &yawTarget, SPEED_MODE_CURVED, play) &&
+                        speedTarget > 0.0f) {
+                        func_8083C858(this, play);
+                        this->rollDash = true;
+                        return;
+                    }
                     func_8083A060(this, play);
 
                     return;

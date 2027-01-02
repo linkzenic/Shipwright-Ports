@@ -310,7 +310,8 @@ final class IntegratedTouchView extends View {
         if (next != state) {
             // Icon/action changes affect lettering, not pointer ownership or held input.
             boolean sceneChanged = ((next ^ state) & 255) != 0;
-            if (((next ^ state) & (8|64|128)) != 0) bindings = host.integratedTouchBindings(mode);
+            // Leaving settings can change the jump slot without changing the enabled bit.
+            if (((next ^ state) & (1|8|64|128)) != 0) bindings = host.integratedTouchBindings(mode);
             state=next;
             if (sceneChanged) { cancelInputs(); layoutControls(); }
         }

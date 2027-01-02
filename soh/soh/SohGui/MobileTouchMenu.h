@@ -335,6 +335,8 @@ class MobileTouchMenu : private MobileMenuPages {
             }
             if (page.header == "Settings" && page.section == "Notifications") {
                 SohTV::appendSidebarWidgets(rows, &menu, "Enhancements", "Timers", "Timers");
+                SohTV::appendSidebarWidgets(rows, &menu, "Enhancements", "Gameplay Stats", "Gameplay Stats");
+                SohTV::appendSidebarWidgets(rows, &menu, "Enhancements", "Time Splits", "Time Splits");
             }
             if (page.header == "Settings" && page.section == "Touch Controls") {
                 auto toggle = std::find_if(rows.begin(), rows.end(), [](const Row& row) {
@@ -527,7 +529,7 @@ class MobileTouchMenu : private MobileMenuPages {
         ImGui::Dummy({0,3.2f*u});
         const bool resolution = r.kind == Kind::FloatSlider && r.widget && r.widget->cVar &&
                                 std::string_view(r.widget->cVar) == CVAR_INTERNAL_RESOLUTION;
-        if (r.disabled || (!resolution && r.kind != Kind::BoolToggle && !r.subtitle.empty())) {
+        if (r.disabled || (!resolution && !r.dropdown && r.kind != Kind::BoolToggle && !r.subtitle.empty())) {
             ImGui::TextWrapped("%s", r.disabled ? "Unavailable" : r.subtitle.c_str());
         }
         if (resolution) SohGui::DrawResolutionDimensions();
@@ -584,6 +586,24 @@ class MobileTouchMenu : private MobileMenuPages {
             if (UIWidgets::SettingsSlider("##amount", &v, r.intMin, r.intMax, "%d", ImGuiSliderFlags_AlwaysClamp, activateTrack))
                 r.onSetInt(v);
             if (ImGui::Button("Reset to Default", {width,2*u})) r.onSetInt(r.intDefault);
+        } else if (r.kind == Kind::ComboChoice && r.dropdown) {
+            ImGui::PushID(r.key.c_str());
+            ImGui::SetNextItemWidth(width);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {u*.6f, u*.45f});
+            if (ImGui::BeginCombo("##choice", r.subtitle.c_str(), ImGuiComboFlags_HeightRegular)) {
+                for (int i = 0; i < static_cast<int>(r.choiceLabels.size()); ++i) {
+                    const bool selected = i == r.selectedChoiceIndex;
+                    if (ImGui::Selectable(r.choiceLabels[i].c_str(), selected, 0, {0, u*1.8f})) {
+                        r.onChoose(i);
+                        if (r.widget) ShipInit::Init(r.widget->cVar);
+                        leaveDetail();
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::PopStyleVar();
+            ImGui::PopID();
         } else if (r.kind == Kind::ComboChoice) {
             for (int i = 0; i < static_cast<int>(r.choiceLabels.size()); ++i) {
                 ImGui::PushID(i);

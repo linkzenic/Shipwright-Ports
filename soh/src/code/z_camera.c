@@ -1,5 +1,6 @@
 #include <libultraship/libultra.h>
 #include "global.h"
+#include "soh/Enhancements/RemakeMode.h"
 #include "vt.h"
 
 #include <string.h>
@@ -1577,7 +1578,7 @@ static s32 Camera_Free(Camera* camera, f32 swipeX, f32 swipeY) {
 
 // Only camera modes that already support manual control enter here.
 static bool Camera_TryFreeLook(Camera* camera) {
-    if (!CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0)) return false;
+    if (!RemakeMode_FreeLook()) return false;
     f32 swipeX = 0.0f, swipeY = 0.0f;
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
     if (camera->thisIdx == CAM_ID_MAIN && camera->play->activeCamera == CAM_ID_MAIN &&
@@ -7957,7 +7958,7 @@ s32 Camera_RequestModeImpl(Camera* camera, s16 requestedMode, u8 forceModeChange
         }
 
         // Clear free look if an action is performed that would move the camera (targeting, first person, talking)
-        if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && SetCameraManual(camera, false) == 1 &&
+        if (RemakeMode_FreeLook() && SetCameraManual(camera, false) == 1 &&
             ((requestedMode >= CAM_MODE_TARGET && requestedMode <= CAM_MODE_BATTLE) ||
              (requestedMode >= CAM_MODE_FIRST_PERSON && requestedMode <= CAM_MODE_CLIMBZ) ||
              requestedMode == CAM_MODE_HANGZ || requestedMode == CAM_MODE_FOLLOWBOOMERANG)) {

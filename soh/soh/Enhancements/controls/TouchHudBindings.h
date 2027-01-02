@@ -60,6 +60,14 @@ inline int JumpIndex(int style, int choice) {
     constexpr int indices[3][3] = {{2,3,4}, {4,2,3}, {2,3,4}};
     return indices[style-1][choice-1];
 }
+// Work only on the live input array. A saved Jump slot can also be the
+// player's only Navi binding when Manual Jump was previously disabled.
+inline void ApplyJump(int style, int index, int32_t* bindings) {
+    if (index < 0) return;
+    if (bindings[index] == Navi) bindings[style == 2 ? 14 : 5] = Navi;
+    bindings[index] = ManualJump;
+}
+
 inline const char* JumpCvar(int style) {
     static const std::array<std::string,4> paths = {
         CVAR_SETTING("TouchControls.JumpButton.0"), CVAR_SETTING("TouchControls.JumpButton.1"),

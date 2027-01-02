@@ -1,5 +1,6 @@
 #include "TouchHud.h"
 #include "DualScreen.h"
+#include "soh/Enhancements/RemakeMode.h"
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
 #include "TouchHudGeometry.h"
 #include "soh/SohGui/MobileMenuPreference.h"
@@ -69,7 +70,7 @@ bool AcceptsTouchInput() {
 #endif
 }
 bool ManualJumpActive() {
-    return CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"), 0) &&
+    return RemakeMode_ManualJump() &&
            !CVarGetInteger(CVAR_SETTING("DisableChanges"), 0);
 }
 bool OcarinaPlaying() {
@@ -89,7 +90,7 @@ void Init() {
         int next = (menu ? 1 : 0) | (gPlayState != nullptr ? 2 : 0) |
                    (CVarGetInteger(CVAR_ENHANCEMENT("NaviOnL"), 0) ? 4 : 0) |
                    (ManualJumpActive() ? 8 : 0) |
-                   (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) ? 16 : 0) |
+                   (RemakeMode_FreeLook() ? 16 : 0) |
                    (CVarGetInteger(CVAR_CHEAT("MoonJumpOnL"), 0) ? 32 : 0) |
                    (gPlayState && gPlayState->pauseCtx.state != 0 ? 64 : 0) |
                    (OcarinaPlaying() ? 128 : 0);
@@ -178,8 +179,9 @@ extern "C" int TouchHud_GetBindings(int style, int32_t* bindings, int count) {
         bindings[i] = action >= 0 && action < TouchHud::ActionCount ? action : TouchHud::DefaultAction(style, i);
     }
     if (settingsReady && ManualJumpActive() && !OcarinaPlaying() && !(gPlayState && gPlayState->pauseCtx.state != 0)) {
-        int index = TouchHud::JumpIndex(style, CVarGetInteger(TouchHud::JumpCvar(style), 0));
-        if (index >= 0) bindings[index] = TouchHud::ManualJump;
+        int choice = RemakeMode_TouchChoice(style, CVarGetInteger(TouchHud::JumpCvar(style), 0));
+        int index = TouchHud::JumpIndex(style, choice);
+        TouchHud::ApplyJump(style, index, bindings);
     }
     return TouchHud::BindingCount;
 }
@@ -208,7 +210,7 @@ extern "C" uint32_t TouchHud_RightStick(int8_t* x, int8_t* y) {
     if (style != 1 && style != 2) return 0;
     const auto result = TouchHud::RouteRightStick(style, (state.load() & 128) != 0,
         CVarGetInteger(CVAR_SETTING("CustomOcarina.RightStick"), 0),
-        CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0),
+        RemakeMode_FreeLook(),
         CVarGetInteger(CVAR_SETTING("TouchControls.GameCubeStickCamera"), 0), rightX.load(), rightY.load());
     // An idle touch stick must not erase a connected controller's input.
     if (result.x != 0 || result.y != 0) { *x = result.x; *y = result.y; }

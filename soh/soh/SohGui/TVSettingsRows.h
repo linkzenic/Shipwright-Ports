@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Menu.h"
+#include "soh/ShipInit.hpp"
 #include "soh/cvar_prefixes.h"
 #include <ship/Context.h>
 #include <ship/window/Window.h>
@@ -162,6 +163,7 @@ struct RowItem {
     std::vector<int32_t> choiceKeys;
     std::vector<std::string> choiceLabels;
     int selectedChoiceIndex = 0;
+    bool dropdown = false;
 
     // Right-pane multi-action list (e.g. Controller Binding edit / Mod load order)
     std::vector<ActionOption> actionOptions;
@@ -290,6 +292,11 @@ static void appendSidebarWidgets(std::vector<RowItem>& out,
                 currentGroup = cleanWidgetLabel(w.name);
                 continue;
             }
+            // Keep Classic's sidebar and saved indices intact. The mobile and TV
+            // menus expose the same widgets as two mutually exclusive pages.
+            if (headerName == "Enhancements" && sidebarName == "Quality of Life" &&
+                (currentGroup == "Movement Profile" || currentGroup == "Quick Select") !=
+                    (defaultGroup == "Remake Mode")) continue;
 #if defined(__ANDROID__) || (defined(__IOS__) && !defined(__TVOS__))
             if (w.type == WIDGET_SEPARATOR || w.type == WIDGET_SEARCH) continue;
 #else
@@ -361,6 +368,8 @@ static void appendSidebarWidgets(std::vector<RowItem>& out,
             RowItem item;
             item.key = headerName + "/" + sidebarName + "/" + std::to_string(col) + "/" + std::to_string(idx) + "/" + w.name;
             item.group = currentGroup;
+            item.dropdown = currentGroup == "Quick Select" && w.type == WIDGET_CVAR_COMBOBOX;
+            if (currentGroup == "Quick Select" && label == "Reset Remake Options") item.group = "Profile";
             std::transform(item.group.begin(), item.group.end(), item.group.begin(), ::toupper);
             item.title = label;
             item.tooltip = (w.options && !w.options->tooltip.empty()) ? w.options->tooltip : "";
@@ -391,6 +400,10 @@ static void appendSidebarWidgets(std::vector<RowItem>& out,
                     item.subtitle = cur ? "On" : "Off";
                     item.onToggle = [wPtr](bool val) {
                         CVarSetInteger(wPtr->cVar, val ? 1 : 0);
+#ifdef __TVOS__
+                        // MobileTouchMenu already dispatches this after toggling a checkbox.
+                        ShipInit::Init(wPtr->cVar);
+#endif
                         saveCVars();
                         if (wPtr->callback) wPtr->callback(*wPtr);
                     };

@@ -42,6 +42,7 @@ struct Actor {
     CollisionPoly* wallPoly = nullptr;
 };
 struct Player {
+    bool rollDash = false;
     Actor actor;
     Actor* heldActor = nullptr;
     PlayerActionFunc actionFunc = nullptr;
@@ -78,7 +79,14 @@ static void (*OnPlayDestroyHook)() = nullptr;
 #define COND_HOOK(name, condition, callback) name##Hook = (condition) ? callback : nullptr
 static uint32_t ticks = 1000;
 static uint32_t SDL_GetTicks() { return ticks; }
+static int profileOn, profileJump = -1, profileDash = -1, profileCamera = -1;
 static int CVarGetInteger(const char* name, int fallback) {
+    if (!strcmp(name, "gEnhancements.RemakeMode.Vaulting")) return fallback;
+    if (!strcmp(name, "gEnhancements.RemakeMode.Enabled")) return profileOn;
+    if (!strcmp(name, "gEnhancements.RemakeMode.ManualJump")) return profileJump < 0 ? fallback : profileJump;
+    if (!strcmp(name, "gEnhancements.RemakeMode.RollDash")) return profileDash < 0 ? fallback : profileDash;
+    if (!strcmp(name, "gEnhancements.RemakeMode.FreeLook")) return profileCamera < 0 ? fallback : profileCamera;
+    if (!strcmp(name, "gSettings.FreeLook.Enabled")) return fallback;
     if (strcmp(name, "gSettings.DisableChanges") == 0) return raceLocked;
     return strcmp(name, "gEnhancements.ManualJumpVaultMode") == 0 ? (vaultMode < 0 ? fallback : vaultMode) : enabled;
 }
@@ -86,7 +94,7 @@ static int CVarGetInteger(const char* name, int fallback) {
     hooks[id] = nullptr; \
     if (condition) { hooks[id] = [](bool* should, va_list args) { body; }; }
 struct RegisterShipInitFunc {
-    RegisterShipInitFunc(void (*fn)(), const char* const (&)[2]) { fn(); }
+    template<size_t N> RegisterShipInitFunc(void (*fn)(), const char* const (&)[N]) { fn(); }
 };
 static bool GameInteractor_Should(int id, uint32_t initial, ...) {
     bool result = initial;
@@ -111,6 +119,8 @@ void SpecialAction(Player*, PlayState*) {}
 s32 Player_UpperAction_ChangeHeldItem(Player*, PlayState*) { return 0; }
 s32 Player_UpperAction_CarryActor(Player*, PlayState*) { return 1; }
 int Player_IsZTargeting(Player*) { return targeting; }
+static int sFloorType = 0;
+static bool Player_InCsMode(PlayState*) { return blockingCs; }
 s32 Player_InBlockingCsMode(PlayState*, Player*) { return blockingCs; }
 static void Player_SetupAction(PlayState*, Player* p, PlayerActionFunc action, int) {
     p->actionFunc = action; p->av2.actionVar2 = 0;
@@ -200,6 +210,54 @@ static void LowObstacle(int delay = 3) {
     p.yaw = 0; p.actor.wallYaw = -32768;
 }
 int main() {
+    Reset(); enabled = 0; RegisterManualJump();
+    assert(!RemakeMode_Active() && !RemakeMode_ManualJump() && !RemakeMode_RollDash() && !RemakeMode_FreeLook());
+    profileOn = 1; RegisterManualJump();
+    assert(TryJump() && RemakeMode_RollDash() && RemakeMode_FreeLook());
+    Reset(); profileJump = profileDash = 0; RegisterManualJump();
+    assert(!TryJump() && !RemakeMode_RollDash() && RemakeMode_FreeLook());
+    raceLocked = true;
+    assert(!RemakeMode_Active() && !RemakeMode_FreeLook());
+    raceLocked = false; profileOn = 0; RegisterManualJump();
+    assert(TryJump() && RemakeMode_RollDash() && !RemakeMode_FreeLook());
+    profileOn = 1; profileCamera = 0;
+    assert(!RemakeMode_ManualJump() && !RemakeMode_RollDash() && !RemakeMode_FreeLook());
+    profileOn = 0;
+    // A held without a roll cannot start a sprint. Releasing or stopping cancels it.
+    Reset();
+    inputState.cur.button = BTN_A;
+    auto speed = [](float target = 4.0f) { return Player_RollDashSpeed(&p, &play, target); };
+    assert(speed() == 4);
+    p.rollDash = true;
+    assert(speed() == 6 && speed() == 6 && speed(2) == 3);
+    inputState.cur.button = 0;
+    assert(speed() == 4 && !p.rollDash);
+    inputState.cur.button = BTN_A;
+    p.rollDash = true;
+    assert(speed(0) == 0 && speed() == 4);
+    bool* blockers[] = { &blockingCs, &targeting, &raceLocked };
+    for (bool* blocked : blockers) {
+        *blocked = p.rollDash = true;
+        assert(speed() == 4 && !p.rollDash);
+        *blocked = false;
+    }
+    p.rollDash = true; enabled = 0;
+    assert(speed() == 4 && !p.rollDash);
+    enabled = 1; p.rollDash = true; p.actor.bgCheckFlags = 0;
+    assert(speed() == 4 && !p.rollDash);
+    p.actor.bgCheckFlags = BGCHECKFLAG_GROUND;
+    const uint32_t flags[] = { PLAYER_STATE1_IN_WATER, PLAYER_STATE1_CARRYING_ACTOR,
+                               PLAYER_STATE1_ON_HORSE, PLAYER_STATE1_SHIELDING, PLAYER_STATE1_FIRST_PERSON };
+    for (auto flag : flags) {
+        p.stateFlags1 = flag;
+        p.rollDash = true;
+        assert(speed() == 4 && !p.rollDash);
+    }
+    p.stateFlags1 = 0; p.rollDash = true; sFloorType = 7;
+    assert(speed() == 4 && !p.rollDash);
+    sFloorType = 0;
+    puts("PASS: Roll Dash speed, release, stop, movement restrictions and race lockout.");
+
     // An unset vault mode defaults to Manual, while explicit Automatic is respected.
     Reset(); LowObstacle(); vaultMode = -1; inputState.press.button = 0;
     assert(!Player_ActionHandler_12(&p, &play));

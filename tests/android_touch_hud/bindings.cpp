@@ -10,6 +10,17 @@ int main() {
     assert(JumpIndex(2,1) == 4 && JumpIndex(2,2) == 2 && JumpIndex(2,3) == 3);
     assert(JumpIndex(1,1) == 2 && JumpIndex(3,3) == 4);
     assert(JumpIndex(2,0) == -1 && JumpIndex(0,1) == -1 && JumpIndex(2,99) == -1);
+    for (int style : {1, 2, 3}) {
+        std::array<int32_t, BindingCount> saved{};
+        int slot = JumpIndex(style, 3);
+        saved[slot] = Navi;
+        auto live = saved;
+        ApplyJump(style, -1, live.data());
+        assert(live == saved);
+        ApplyJump(style, slot, live.data());
+        assert(live[slot] == ManualJump && live[style == 2 ? 14 : 5] == Navi);
+        assert(saved[slot] == Navi);
+    }
     assert(std::string(JumpCvar(1)) != JumpCvar(2));
     assert(DefaultAction(2,5) == Disabled && DefaultAction(2,7) == Disabled);
     assert(DefaultAction(2,14) == Navi && DefaultAction(2,15) == ToggleMap);

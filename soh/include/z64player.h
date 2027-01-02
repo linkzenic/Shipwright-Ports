@@ -952,6 +952,7 @@ typedef struct Player {
     // Upstream TODO: Rename this to make it more obvious it is apart of an enhancement
     /*        */ u8 boomerangQuickRecall; // Has the player pressed the boomerang button while it's in the air still?
     /*        */ u8 ivanDamageMultiplier;
+    /*        */ u8 rollDash; // Held forward roll, then sprint. Cleared on action changes.
     // #endregion
 } Player; // size = 0xA94
 

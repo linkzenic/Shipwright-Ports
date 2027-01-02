@@ -16,6 +16,7 @@
 #include "soh/Enhancements/controls/ControllerHud.h"
 #include "soh/Enhancements/controls/InputViewer.h"
 #include "soh/Enhancements/mod_menu.h"
+#include "soh/Enhancements/timesplits/TimeSplits.h"
 #include "soh/GameVersions.h"
 #include "soh/OTRGlobals.h"
 #include "soh/ResourceManagerHelpers.h"
@@ -108,6 +109,44 @@ static std::atomic<bool> g_classic_requested{ false };
 
 
 // Native Controller HUD rows (mirrors DrawControllerHudOptions in ControllerHud.cpp)
+// The desktop statistics and split editors require pointer input. Expose
+// their HUD controls directly instead of opening a window behind UIKit.
+static void appendTimingRows(std::vector<RowItem>& rows) {
+    auto toggle = [&](const char* group, const char* title, const char* key, const char* help,
+                      std::function<void()> changed = nullptr) {
+        RowItem row;
+        row.key = key;
+        row.group = group;
+        row.title = title;
+        row.kind = RowKind::BoolToggle;
+        row.symbol = "stopwatch";
+        row.boolValue = CVarGetInteger(key, 0) != 0;
+        row.subtitle = row.boolValue ? "On" : "Off";
+        row.tooltip = help;
+        row.disabled = CVarGetInteger(CVAR_SETTING("DisableChanges"), 0) != 0;
+        if (row.disabled) row.disabledReason = "Disabled while Race Lockout is active.";
+        row.onToggle = [key, changed](bool on) {
+            CVarSetInteger(key, on);
+            if (changed) changed();
+            saveCVars();
+        };
+        rows.push_back(std::move(row));
+    };
+    toggle("GAMEPLAY STATS", "Show In-Game Total Timer", CVAR_GAMEPLAY_STATS("ShowIngameTimer"),
+           "Show the current save's total time during gameplay.");
+    toggle("GAMEPLAY STATS", "Real-Time Timing for New Files", CVAR_GAMEPLAY_STATS("RTATiming"),
+           "Measure elapsed time starting with the first input after the intro. Does not change existing saves.");
+    toggle("TIME SPLITS", "Enable Time Splits", "gSettings.TimeSplits.Enable",
+           "Track and show your configured splits during gameplay.",
+           [] { ShipInit::Init("gSettings.TimeSplits.Enable"); });
+    toggle("TIME SPLITS", "Show Headers", "gSettings.TimeSplits.ShowHeaders",
+           "Show column names above the split list.", [] { TimeSplits::UpdateSplitSettings(TimeSplits::SPLIT_HEADERS); });
+    toggle("TIME SPLITS", "Hide Background", "gSettings.TimeSplits.Opacity",
+           "Hide the split list background.", [] { TimeSplits::UpdateSplitSettings(TimeSplits::SPLIT_OPACITY); });
+    toggle("TIME SPLITS", "Highlight Active Split", "gSettings.TimeSplits.Highlight", "Highlight the current split.");
+    toggle("TIME SPLITS", "Follow Active Split", "gSettings.TimeSplits.Follow", "Keep the current split in view.");
+}
+
 static void appendControllerHudRows(std::vector<RowItem>& out) {
     static constexpr const char* kStyle = CVAR_SETTING("ControllerHud.Style");
     static constexpr const char* kLabels = CVAR_SETTING("ControllerHud.Labels");
@@ -684,6 +723,7 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
                 std::vector<RowItem> rows;
                 appendSidebarWidgets(rows, m, "Settings", "Notifications", "NOTIFICATIONS");
                 appendSidebarWidgets(rows, m, "Enhancements", "Timers", "TIMERS");
+                appendTimingRows(rows);
                 return rows;
             } },
             { "Controller HUD", "rectangle.inset.filled", [](Ship::Menu*) {
@@ -732,6 +772,11 @@ static std::vector<TopTabDef> buildCatalog(Ship::Menu* menu) {
             { "Quality of Life", "star", [](Ship::Menu* m) {
                 std::vector<RowItem> rows;
                 appendSidebarWidgets(rows, m, "Enhancements", "Quality of Life", "QUALITY OF LIFE");
+                return rows;
+            } },
+            { "Remake Mode", "figure.run", [](Ship::Menu* m) {
+                std::vector<RowItem> rows;
+                appendSidebarWidgets(rows, m, "Enhancements", "Quality of Life", "Remake Mode");
                 return rows;
             } },
             { "Items", "shield", [](Ship::Menu* m) {
@@ -1446,7 +1491,8 @@ static SOHTVSettingsHost* g_host_vc = nil;
         body += "\n\nA: Edit  ·  Left / Right: Adjust  ·  A: Apply  ·  B: Cancel";
     } else if (!r->disabled) {
         if (r->kind == RowKind::ComboChoice) {
-            body += "\n\nA / Right: Choose below  ·  B: Return";
+            body += r->dropdown ? "\n\nA / Right: Open choices  ·  B: Return" :
+                                  "\n\nA / Right: Choose below  ·  B: Return";
         } else if (r->kind == RowKind::ActionList) {
             body += "\n\nA / Right: Edit actions below  ·  B: Return";
         } else if (r->kind == RowKind::IntSlider || r->kind == RowKind::FloatSlider) {
@@ -1540,7 +1586,7 @@ static SOHTVSettingsHost* g_host_vc = nil;
     const RowItem* r = [self currentRowItem];
     if (!r || r->disabled) return 0;
     if (saveNumber(*r)) return 2;
-    if (r->kind == RowKind::ComboChoice) return (NSInteger)r->choiceLabels.size();
+    if (r->kind == RowKind::ComboChoice) return r->dropdown && !self.detailActive ? 1 : (NSInteger)r->choiceLabels.size();
     if (r->kind == RowKind::ActionList) return (NSInteger)r->actionOptions.size();
     if (r->kind == RowKind::IntSlider || r->kind == RowKind::FloatSlider) return 3; // Value, Step, Reset
     return 0;
@@ -1642,8 +1688,12 @@ static SOHTVSettingsHost* g_host_vc = nil;
     BOOL isDestructive = NO;
 
     if (r && r->kind == RowKind::ComboChoice && indexPath.row < (NSInteger)r->choiceLabels.size()) {
-        cell.textLabel.text = @(r->choiceLabels[indexPath.row].c_str());
-        isCurrent = (indexPath.row == r->selectedChoiceIndex);
+        if (r->dropdown && !self.detailActive) {
+            cell.textLabel.text = [NSString stringWithFormat:@"%@   ▾", @(r->subtitle.c_str())];
+        } else {
+            cell.textLabel.text = @(r->choiceLabels[indexPath.row].c_str());
+            isCurrent = (indexPath.row == r->selectedChoiceIndex);
+        }
     } else if (r && r->kind == RowKind::ActionList && indexPath.row < (NSInteger)r->actionOptions.size()) {
         const auto& act = r->actionOptions[indexPath.row];
         cell.textLabel.text = @(act.label.c_str());

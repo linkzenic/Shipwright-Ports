@@ -25,6 +25,10 @@
 #include "soh/Enhancements/controls/TouchHud.h"
 #include "soh/Enhancements/controls/ControllerHud.h"
 #include "soh/Enhancements/controls/DualScreen.h"
+#include "soh/Enhancements/controls/QuickSelect.h"
+#include "soh/Enhancements/controls/QuickSelectState.h"
+#include "soh/Enhancements/RemakeMode.h"
+#include "overlays/misc/ovl_kaleido_scope/z_kaleido_scope.h"
 
 #include "message_data_static.h"
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -4313,7 +4317,7 @@ void Interface_DrawItemButtons(PlayState* play) {
 
     // Empty C Button Arrows
     for (temp = 1; temp < 4; temp++) {
-        if (!TouchHud_IsActive() && !ControllerHud_IsActive() && gSaveContext.equips.buttonItems[temp] > 0xF0) {
+        if (!TouchHud_IsActive() && !ControllerHud_IsActive() && QuickSelect_Item(temp, gSaveContext.equips.buttonItems[temp]) > 0xF0) {
             s16 X_Margins_CL;
             s16 X_Margins_CR;
             s16 X_Margins_CD;
@@ -4756,6 +4760,8 @@ const char* _gAmmoDigit0Tex[] = { gAmmoDigit0Tex, gAmmoDigit1Tex, gAmmoDigit2Tex
                                   gAmmoDigit4Tex, gAmmoDigit5Tex, gAmmoDigit6Tex,         gAmmoDigit7Tex,
                                   gAmmoDigit8Tex, gAmmoDigit9Tex, gUnusedAmmoDigitHalfTex };
 
+#include "soh/Enhancements/controls/QuickSelect.inc"
+
 static int16_t gItemAmmoX[] = { B_BUTTON_X + 2, C_LEFT_BUTTON_X + 1, C_DOWN_BUTTON_X + 1, C_RIGHT_BUTTON_X + 1,
                                 DPAD_UP_X,      DPAD_DOWN_X,         DPAD_LEFT_X,         DPAD_RIGHT_X };
 static int16_t gItemAmmoY[] = { B_BUTTON_Y + 18, C_LEFT_BUTTON_Y + 17, C_DOWN_BUTTON_Y + 17, C_RIGHT_BUTTON_Y + 17,
@@ -5007,7 +5013,7 @@ void Interface_DrawAmmoCount(PlayState* play, s16 button, s16 alpha) {
 
     OPEN_DISPS(play->state.gfxCtx);
 
-    i = gSaveContext.equips.buttonItems[button];
+    i = QuickSelect_Item(button, gSaveContext.equips.buttonItems[button]);
 
     if (BombArrows_IsButtonBombArrow(button)) {
         ammo = BombArrows_GetEffectiveAmmo();
@@ -5732,10 +5738,11 @@ static void Interface_DrawPass(PlayState* play, bool dashboardCopy) {
         gDPPipeSync(OVERLAY_DISP++);
 
         // C-Right Button Icon & Ammo Count
-        if (gSaveContext.equips.buttonItems[3] < 0xF0) {
+        u8 rightItem = QuickSelect_Item(3, gSaveContext.equips.buttonItems[3]);
+        if (rightItem < 0xF0) {
             gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, interfaceCtx->cRightAlpha);
             gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATERGBA_PRIM, G_CC_MODULATERGBA_PRIM);
-            Interface_DrawItemIconTexture(play, gItemIcons[gSaveContext.equips.buttonItems[3]], 3);
+            Interface_DrawItemIconTexture(play, gItemIcons[rightItem], 3);
             gDPPipeSync(OVERLAY_DISP++);
             gDPSetCombineLERP(OVERLAY_DISP++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0,
                               PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);

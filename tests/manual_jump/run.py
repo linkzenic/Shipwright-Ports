@@ -33,6 +33,11 @@ def main():
     player = (ROOT / "soh/src/overlays/actors/ovl_player_actor/z_player.c").read_text(encoding="utf-8")
     module = (ROOT / "soh/soh/Enhancements/ManualJump/ManualJump.cpp").read_text(encoding="utf-8")
     module = re.sub(r"^#include .*\n", "", module, flags=re.M)
+    profile = (ROOT / "soh/soh/Enhancements/RemakeMode.h").read_text(encoding="utf-8")
+    profile = re.sub(r"^#(?:include|pragma) .*\n", "", profile, flags=re.M)
+    module = re.sub(r'^extern "C" int ManualJump_NeedsBinding\(void\) \{.*?^\}', '', module, flags=re.M | re.S)
+    # The menu's default binding installer needs a real SDL device, not the movement fixture.
+    module = re.sub(r'^extern "C" void ManualJump_EnsureDefaultBinding\(void\) \{.*?^\}', '', module, flags=re.M | re.S)
     constants = "\n".join(
         line for line in (ROOT / "soh/include/z64player.h").read_text(encoding="utf-8").splitlines()
         if line.startswith("#define PLAYER_STATE")
@@ -48,14 +53,15 @@ def main():
     bgcheck = (ROOT / "soh/include/z64bgcheck.h").read_text(encoding="utf-8")
     constants += "\n" + re.search(r"typedef enum FloorProperty \{.*?\} FloorProperty;", bgcheck, re.S).group()
     functions = "\n".join(function(player, name) for name in (
-        "func_80838940", "func_8083A4A8", "Player_ActionHandler_12", "Player_TryActionHandlerList", "func_8083AA10"
+        "func_80838940", "func_8083A4A8", "Player_ActionHandler_12", "Player_TryActionHandlerList", "func_8083AA10",
+        "Player_CanRollDash", "Player_RollDashSpeed"
     ))
     pad = (ROOT / "soh/src/code/padmgr.c").read_text(encoding="utf-8")
     edges = "\n".join(line.strip() for line in pad.splitlines()
                       if "input->press.button |=" in line or "input->rel.button |=" in line)
     fixture = (Path(__file__).parent / "harness.cpp.in").read_text(encoding="utf-8")
     fixture = fixture.replace("@CONSTANTS@", constants).replace("@MODULE@", module)
-    fixture = fixture.replace("@FUNCTIONS@", functions).replace("@EDGES@", edges)
+    fixture = fixture.replace("@FUNCTIONS@", profile + "\n" + functions).replace("@EDGES@", edges)
     out = ROOT / "build/manual-jump-tests"
     out.mkdir(parents=True, exist_ok=True)
     source = out / "manual_jump_test.cpp"

@@ -1,5 +1,7 @@
 #include "global.h"
 #include "soh/Enhancements/controls/DualScreen.h"
+#include "soh/Enhancements/controls/QuickSelect.h"
+#include "soh/Enhancements/RemakeMode.h"
 #include "vt.h"
 
 #include <string.h>
@@ -196,6 +198,7 @@ Gfx* Play_SetFog(PlayState* play, Gfx* gfx) {
 }
 
 void Play_Destroy(GameState* thisx) {
+    QuickSelect_Reset();
     PlayState* play = (PlayState*)thisx;
     Player* player = GET_PLAYER(play);
 
@@ -653,6 +656,7 @@ void Play_Init(GameState* thisx) {
 }
 
 void Play_Update(PlayState* play) {
+    if (QuickSelect_Update(play)) return;
     if (DualScreen_IsAssigning()) return;
     Input* input = play->state.input;
     s32 isPaused;
@@ -686,7 +690,7 @@ void Play_Update(PlayState* play) {
         // ActorOverlayTable_LogPrint();
     }
 
-    if (CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0) && Player_InCsMode(play)) {
+    if (RemakeMode_FreeLook() && Player_InCsMode(play)) {
         play->manualCamera = false;
     }
 
@@ -1293,6 +1297,7 @@ void Play_DrawOverlayElements(PlayState* play) {
 
     if (gSaveContext.gameMode == GAMEMODE_NORMAL) {
         Interface_Draw(play);
+        QuickSelect_Draw(play);
     }
 
     Message_Draw(play);

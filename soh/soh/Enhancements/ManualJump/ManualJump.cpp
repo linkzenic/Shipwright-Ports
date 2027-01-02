@@ -1,5 +1,6 @@
 #include <libultraship/bridge.h>
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
+#include "soh/Enhancements/RemakeMode.h"
 #include "soh/OTRGlobals.h"
 #include "soh/ShipInit.hpp"
 #include "ManualJump.h"
@@ -8,8 +9,14 @@
 #include <ship/controller/controldeck/ControlDeck.h>
 #include <ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h>
 
+extern "C" int ManualJump_NeedsBinding(void) {
+    const auto controller = Ship::Context::GetRawInstance()->GetControlDeck()->GetControllerByPort(0);
+    const auto button = controller ? controller->GetButton(BTN_CUSTOM_JUMP) : nullptr;
+    return button && button->GetAllButtonMappings().empty();
+}
+
 extern "C" void ManualJump_EnsureDefaultBinding(void) {
-    if (!CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"), 0))
+    if (!RemakeMode_ManualJump())
         return;
     const auto controller = Ship::Context::GetRawInstance()->GetControlDeck()->GetControllerByPort(0);
     if (!controller)
@@ -55,11 +62,11 @@ static void ClearVaultPress() {
 }
 
 static bool ManualJumpEnabled() {
-    return CVarGetInteger(CVAR_MANUAL_JUMP, 0) && !CVarGetInteger(CVAR_SETTING("DisableChanges"), 0);
+    return RemakeMode_ManualJump() && !CVarGetInteger(CVAR_SETTING("DisableChanges"), 0);
 }
 
 static bool ManualVaultMode() {
-    return ManualJumpEnabled() && CVarGetInteger(CVAR_VAULT_MODE, 1) == 1;
+    return ManualJumpEnabled() && RemakeMode_VaultMode() == 1;
 }
 
 static bool CanManualJump(Player* player, PlayState* play, Input* input) {
@@ -193,14 +200,14 @@ static bool TryManualJump(Player* player, PlayState* play, Input* input) {
 
 static void RegisterManualJump() {
     ClearVaultPress();
-    COND_HOOK(OnGameFrameUpdate, CVarGetInteger(CVAR_MANUAL_JUMP, 0), UpdateVaultPress);
+    COND_HOOK(OnGameFrameUpdate, RemakeMode_ManualJump(), UpdateVaultPress);
     COND_HOOK(OnPlayDestroy, true, ClearVaultPress);
-    COND_VB_SHOULD(VB_PLAYER_AUTO_LEDGE_JUMP, CVarGetInteger(CVAR_MANUAL_JUMP, 0), {
+    COND_VB_SHOULD(VB_PLAYER_AUTO_LEDGE_JUMP, RemakeMode_ManualJump(), {
         if (ManualJumpEnabled()) {
             *should = false;
         }
     });
-    COND_VB_SHOULD(VB_PLAYER_TRY_MANUAL_JUMP, CVarGetInteger(CVAR_MANUAL_JUMP, 0), {
+    COND_VB_SHOULD(VB_PLAYER_TRY_MANUAL_JUMP, RemakeMode_ManualJump(), {
         Player* player = va_arg(args, Player*);
         PlayState* play = va_arg(args, PlayState*);
         Input* input = va_arg(args, Input*);
@@ -212,4 +219,6 @@ static void RegisterManualJump() {
     });
 }
 
-static RegisterShipInitFunc initFunc(RegisterManualJump, { CVAR_MANUAL_JUMP, CVAR_VAULT_MODE });
+static RegisterShipInitFunc initFunc(RegisterManualJump, { CVAR_MANUAL_JUMP, CVAR_VAULT_MODE, CVAR_REMAKE_MODE,
+                                                          CVAR_REMAKE_JUMP, CVAR_REMAKE_VAULT,
+                                                          CVAR_SETTING("DisableChanges") });

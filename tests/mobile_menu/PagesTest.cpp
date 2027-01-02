@@ -42,6 +42,8 @@ int main() {
     menu.add("Settings", "Graphics");
     menu.add("Enhancements", "Graphics");
     menu.add("Enhancements", "Timers");
+    for (const auto* section : {"Gameplay Stats", "Time Splits", "Fixes", "Items", "Quality of Life", "Skips & Speed-ups"})
+        menu.add("Enhancements", section);
     menu.add("Network", "Sail");
 
     Catalog catalog;
@@ -57,7 +59,13 @@ int main() {
     assert(video[3].title == "HUD & Alerts" && video[4].title == "Controller HUD");
     assert(video[3].section == "Notifications");
     for (const auto& pages : catalog.pages)
-        for (const auto& page : pages) assert(page.section != "Timers");
+        for (const auto& page : pages)
+            assert(page.section != "Timers" && page.section != "Gameplay Stats" && page.section != "Time Splits");
+    const auto& gameplay = catalog.pages[Catalog::Gameplay];
+    assert(gameplay.size() == 5);
+    assert(gameplay[0].title == "Quality of Life" && gameplay[1].title == "Remake Mode");
+    assert(gameplay[1].section == "Quality of Life");
+    assert(gameplay[2].title == "Items" && gameplay[3].title == "Fixes" && gameplay[4].title == "Skips & Speed");
     assert(system.size() == 3);
 
     // Verify all 14 Randomizer sidebars consolidate into 5 focused touch sub-tabs.

@@ -1,5 +1,6 @@
 #include <ship/controller/controldeck/ControlDeck.h>
 #include <ship/utils/StringHelper.h>
+#include "soh/Enhancements/RemakeMode.h"
 #include <fast/Fast3dWindow.h>
 #include <ship/Context.h>
 
@@ -1745,8 +1746,8 @@ void SohInputEditorWindow::DrawLinkTab() {
             ImGui::TextWrapped("Enable Manual Jump in Enhancements > Quality of Life.");
             DrawButtonLine("Jump", portIndex, BTN_CUSTOM_JUMP);
             static std::vector<const char*> vaultModes = { "Automatic", "Manual" };
-            CVarCombobox("Vaulting Mode", CVAR_ENHANCEMENT("ManualJumpVaultMode"), vaultModes,
-                         UIWidgets::ComboboxOptions().DefaultIndex(1).Tooltip(
+            CVarCombobox("Vaulting Mode", RemakeMode_Active() ? CVAR_REMAKE_VAULT : CVAR_ENHANCEMENT("ManualJumpVaultMode"), vaultModes,
+                         UIWidgets::ComboboxOptions().DefaultIndex(RemakeMode_Active() ? CVarGetInteger(CVAR_ENHANCEMENT("ManualJumpVaultMode"), 1) : 1).Tooltip(
                              "Automatic keeps native vaults and short step-ups. Manual requires Jump while moving "
                              "into these obstacles, with a 180 ms buffer. Tall climbs and A-button climbing remain "
                              "unchanged. Manual Jump must be enabled."));
@@ -1985,6 +1986,11 @@ void RegisterInputEditorWidgets() {
 
     freeLook = { .name = "Free Look", .type = WidgetType::WIDGET_CVAR_CHECKBOX };
     freeLook.CVar(CVAR_SETTING("FreeLook.Enabled"))
+        .PreFunc([](WidgetInfo& info) {
+            const bool remake = RemakeMode_Active();
+            info.cVar = remake ? CVAR_REMAKE_CAMERA : CVAR_SETTING("FreeLook.Enabled");
+            std::static_pointer_cast<UIWidgets::CheckboxOptions>(info.options)->defaultValue = remake;
+        })
         .Options(
             CheckboxOptions()
                 .Color(THEME_COLOR)

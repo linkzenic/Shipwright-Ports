@@ -761,6 +761,14 @@ static void* iconNameTextures[] = {
 };
 
 // SOH [NTSC] - Fit in JPN textures, resulting in changes to offsets when indexed
+void* KaleidoScope_QuickItemName(int item) {
+    if (item == ITEM_BOW_ARROW_FIRE) item = ITEM_ARROW_FIRE;
+    if (item == ITEM_BOW_ARROW_ICE) item = ITEM_ARROW_ICE;
+    if (item == ITEM_BOW_ARROW_LIGHT) item = ITEM_ARROW_LIGHT;
+    if (item < 0 || item >= 123 || gSaveContext.language >= LANGUAGE_MAX) return NULL;
+    return iconNameTextures[123 * gSaveContext.language + item];
+}
+
 static void* mapNameTextures[] = {
     // LANGUAGE_ENG
     /*  0 */ gHauntedWastelandPointNameENGTex,

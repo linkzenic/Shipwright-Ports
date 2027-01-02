@@ -1,5 +1,9 @@
 ﻿#include "SohMenu.h"
 #include <soh/Enhancements/enhancementTypes.h>
+#include "soh/Enhancements/RemakeMode.h"
+#include "soh/Enhancements/controls/QuickSelect.h"
+#include "soh/Enhancements/controls/QuickSelectArt.h"
+#include "soh/Enhancements/controls/TouchHudBindings.h"
 #include "soh/Enhancements/SwitchAge.h"
 #include "soh/Enhancements/AdultMasks.h"
 #include "soh/Enhancements/BunnyHood.h"
@@ -204,6 +208,106 @@ void SohMenu::AddMenuEnhancements() {
     AddSidebarEntry("Enhancements", path.sidebarName, 3);
     path.column = SECTION_COLUMN_1;
 
+    AddWidget(path, "Movement Profile", WIDGET_SEPARATOR_TEXT);
+    AddWidget(path, "Remake Mode", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_REMAKE_MODE)
+        .Options(CheckboxOptions().Tooltip(
+            "Use separate Manual Jump, Roll Dash, Free Look and Quick Select settings. Turn off to return to your regular settings. "
+            "Manual Jump uses X without changing your regular bindings. "
+            "If the camera also activates items, check your right-stick bindings."));
+    auto onlyInRemake = [](WidgetInfo& info) { info.isHidden = !RemakeMode_Active(); };
+    AddWidget(path, "Manual Jump##Remake", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_REMAKE_JUMP)
+        .PreFunc(onlyInRemake)
+        .Options(CheckboxOptions().DefaultValue(true).Tooltip(
+            "Jump with X instead of automatically leaping from ledges. For N64, choose a C-button in Touch Controls."));
+    // Remake controls reserve X. N64 has no X; its binding lives under Touch Controls.
+    static const std::map<int32_t, const char*> vaultOptions = {{0, "Automatic"}, {1, "Manual"}};
+    AddWidget(path, "Vaulting Mode##Remake", WIDGET_CVAR_COMBOBOX)
+        .CVar(CVAR_REMAKE_VAULT)
+        .PreFunc([](WidgetInfo& info) {
+            info.isHidden = !RemakeMode_Active() || !RemakeMode_ManualJump();
+            std::static_pointer_cast<UIWidgets::ComboboxOptions>(info.options)->defaultIndex =
+                CVarGetInteger(CVAR_ENHANCEMENT("ManualJumpVaultMode"), 1);
+        })
+        .Options(ComboboxOptions().ComboMap(vaultOptions).Tooltip(
+            "Manual requires Jump to vault low obstacles and short steps. Automatic keeps normal vaulting."));
+    AddWidget(path, "Roll Dash##Remake", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_REMAKE_DASH)
+        .PreFunc(onlyInRemake)
+        .Options(CheckboxOptions().DefaultValue(true).Tooltip("Hold A through a forward roll to sprint. Release to stop."));
+    AddWidget(path, "Free Look##Remake", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_REMAKE_CAMERA)
+        .PreFunc(onlyInRemake)
+        .Options(CheckboxOptions().DefaultValue(true).Tooltip(
+            "Use your camera stick where the game allows it. If items also activate, check right-stick C-button bindings."));
+    AddWidget(path, "Quick Select", WIDGET_SEPARATOR_TEXT).PreFunc(onlyInRemake);
+    static const std::map<int32_t, const char*> quickOptions = {
+        { REMAKE_QUICK_AUTO, "L" }, { REMAKE_QUICK_UP, "D-pad Up" }, { REMAKE_QUICK_OFF, "Off" }
+    };
+    AddWidget(path, "Button##RemakeQuickSelect", WIDGET_CVAR_COMBOBOX)
+        .CVar(CVAR_REMAKE_QUICK)
+        .PreFunc(onlyInRemake)
+        .Options(ComboboxOptions().DefaultIndex(0).ComboMap(quickOptions).Tooltip(
+            "Hold the selected button. Move the stick or D-pad left/right, then release "
+            "to select an item for C-right (R with matching HUD controls). B cancels. "
+            "D-pad Down changes sorting. Gold marks the equipped item; the white frame marks your selection."));
+    auto quickAppearance = [](WidgetInfo& info) {
+        info.isHidden = !RemakeMode_Active() || CVarGetInteger(CVAR_REMAKE_QUICK, 0) == REMAKE_QUICK_OFF;
+    };
+    static const auto sizes = [] {
+        std::map<int32_t, std::string> labels;
+        for (int i = QS_MIN_SIZE; i <= QS_MAX_SIZE; ++i) labels.emplace(i, std::to_string(i) + "%");
+        return labels;
+    }();
+    AddWidget(path, "Size##RemakeQuickSelect", WIDGET_CVAR_COMBOBOX)
+        .CVar(CVAR_REMAKE_QUICK_SIZE)
+        .PreFunc([quickAppearance](WidgetInfo& info) {
+            quickAppearance(info);
+            auto& choices = std::static_pointer_cast<ComboboxOptions>(info.options)->comboMap;
+            if (choices.empty()) {
+                for (const auto& [value, label] : sizes)
+                    if (value % 5 == 0) choices.emplace(value, label.c_str());
+                // Keep a custom percentage saved by the earlier slider.
+                const int saved = CVarGetInteger(CVAR_REMAKE_QUICK_SIZE, 100);
+                if (sizes.contains(saved)) choices.emplace(saved, sizes.at(saved).c_str());
+            }
+        })
+        .Options(ComboboxOptions().DefaultIndex(100)
+            .Tooltip("Resize the Quick Select carousel, item names and prompts without changing the gameplay HUD."));
+    static const auto colors = [] {
+        std::map<int32_t, const char*> options;
+        for (int i = 0; i < QuickSelectArt::paletteCount; ++i)
+            options.emplace(i, QuickSelectArt::palettes[i].name);
+        return options;
+    }();
+    AddWidget(path, "Color##RemakeQuickSelect", WIDGET_CVAR_COMBOBOX)
+        .CVar(CVAR_REMAKE_QUICK_COLOR)
+        .PreFunc(quickAppearance)
+        .Options(ComboboxOptions().DefaultIndex(0).ComboMap(colors).Tooltip(
+            "Choose the tile color. Gold still marks the equipped item and white marks the cursor."));
+    AddWidget(path, "Reset Remake Options", WIDGET_BUTTON)
+        .PreFunc([](WidgetInfo& info) {
+            info.isHidden = !RemakeMode_Active() ||
+                            (RemakeMode_ManualJump() && RemakeMode_RollDash() && RemakeMode_FreeLook() &&
+                             !CVarGetInteger(CVAR_REMAKE_QUICK, 0) &&
+                             CVarGetInteger(CVAR_REMAKE_QUICK_SIZE, 100) == 100 &&
+                             !CVarGetInteger(CVAR_REMAKE_QUICK_COLOR, 0) &&
+                             CVarGetInteger(CVAR_REMAKE_VAULT, -1) < 0 && CVarGetInteger(RemakeMode_TouchKey(1), -1) < 0);
+        })
+        .Options(ButtonOptions().Tooltip("Customized. Restore Remake options without changing regular settings."))
+        .Callback([](WidgetInfo&) {
+            CVarClear(CVAR_REMAKE_QUICK);
+            CVarClear(CVAR_REMAKE_QUICK_SIZE);
+            CVarClear(CVAR_REMAKE_QUICK_COLOR);
+            CVarClear(CVAR_REMAKE_VAULT);
+            for (int style = 1; style <= 3; ++style) CVarClear(RemakeMode_TouchKey(style));
+            CVAR_INT_SHIP_INIT(CVAR_REMAKE_JUMP, 1);
+            CVAR_INT_SHIP_INIT(CVAR_REMAKE_DASH, 1);
+            CVAR_INT_SHIP_INIT(CVAR_REMAKE_CAMERA, 1);
+            Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
+        });
+
     AddWidget(path, "Saving", WIDGET_SEPARATOR_TEXT);
     AddWidget(path, "Autosave", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_ENHANCEMENT("Autosave"))
@@ -373,8 +477,16 @@ void SohMenu::AddMenuEnhancements() {
             "Butterflies will transform into a fairy as soon as you approach them with a Deku Stick, "
             "skipping the need to stand still and let the butterfly land on your stick."));
 
+    AddWidget(path, "Roll Dash", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_ENHANCEMENT("RollDash"))
+        .PreFunc([](WidgetInfo& info) { info.isHidden = RemakeMode_Active(); })
+        .Options(CheckboxOptions().Tooltip(
+            "Hold A through a forward roll to keep sprinting. Release A or stop moving to end the dash. "
+            "Tap A to roll normally."));
+
     AddWidget(path, "Manual Jump", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_ENHANCEMENT("ManualJump"))
+        .PreFunc([](WidgetInfo& info) { info.isHidden = RemakeMode_Active(); })
         .Callback([](WidgetInfo&) { ManualJump_EnsureDefaultBinding(); })
         .Options(CheckboxOptions().Tooltip(
             "Enable experimental manual jumping instead of automatic ledge jumps. "

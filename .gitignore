@@ -88,6 +88,9 @@ Android/app/src/debug/*
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/
+!/docs/releases/
+/docs/releases/*
+!/docs/releases/*-ports.*.md
 x64/
 x86/
 bld/

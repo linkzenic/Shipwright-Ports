@@ -31,12 +31,13 @@ constexpr Rect PausePosition(Rect rect, int style, int slot, bool paused) {
     return rect;
 }
 
-constexpr Rect Plate(int style, int slot) {
+constexpr Rect Plate(int style, int slot, bool windDashboard = false) {
     const bool wind = style == WindWaker;
     const int cx = wind ? 267 : 270;
     const int cy = wind ? 58 : 44;
+    // Restoration's X and Y centers differ by 12 units on each axis.
     const int radius = wind ? 14 : 12;
-    const int size = wind ? 14 : 16;
+    const int size = windDashboard ? 16 : 14;
     switch (slot) {
         case 0:
             return { cx - size / 2, cy + radius - size / 2, size };
@@ -45,7 +46,7 @@ constexpr Rect Plate(int style, int slot) {
         case 2:
             return { cx - size / 2, cy - radius - size / 2, size };
         case 3:
-            return wind ? Rect{ 279, 28, 21 } : Rect{ 284, 22, 21 };
+            return wind ? Rect{ 279, 28, 21 } : windDashboard ? Rect{ 284, 22, 21 } : Rect{ 283, 24, 16 };
         case 4:
             return wind ? Rect{ 29, 43, 16 } : Rect{ 31, 43, 14 };
         case 5:
@@ -63,11 +64,15 @@ constexpr Rect Plate(int style, int slot) {
     }
 }
 
-constexpr Rect Item(int style, int slot) {
-    auto result = Plate(style, slot);
+constexpr int PlateHeight(int style, int slot, int width) {
+    return style == Restoration && slot == 3 ? 7 : width;
+}
+
+constexpr Rect Item(int style, int slot, bool windDashboard = false) {
+    auto result = Plate(style, slot, windDashboard);
     if (style == Restoration) {
         if (slot == 3)
-            return { result.x + 1, result.y - 6, 15 };
+            return windDashboard ? Rect{ result.x + 1, result.y - 6, 15 } : Rect{ result.x, result.y - 6, 13 };
         return result;
     }
     if (slot >= 0 && slot < 4) {
@@ -76,6 +81,10 @@ constexpr Rect Item(int style, int slot) {
         result.size = 16;
     }
     return result;
+}
+
+constexpr Rect RestorationAmmo(Rect item, int digitSize) {
+    return { item.x + item.size - 2 * digitSize + 3, item.y + item.size - digitSize + 1, digitSize };
 }
 
 constexpr Rect WindItemQuarter(int slot, bool sword) {

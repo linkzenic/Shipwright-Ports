@@ -9,11 +9,13 @@ def extract(source, signature):
  return source[start:end]
 hud=(root/'soh/soh/Enhancements/controls/ControllerHud.cpp').read_text()
 functions=[extract(hud,'static bool MatchHudBindings()'),extract(hud,'extern "C" uint32_t ControllerHud_MapButtons(')]
+functions.insert(0,extract(hud,"static bool JumpReplacesItem("))
 for cls in ['SDLButtonToButtonMapping','SDLAxisDirectionToButtonMapping']:
  src=(root/f'libultraship/src/ship/controller/controldevice/controller/mapping/sdl/{cls}.cpp').read_text()
  for method in ['UpdatePad(','UpdatePadForDevice(']:functions.insert(0,extract(src,f'void {cls}::{method}'))
 fixture=r'''
 #define CVAR_PREFIX_SETTING "gSettings"
+#define CVAR_PREFIX_ENHANCEMENT "gEnhancements"
 #include "soh/cvar_prefixes.h"
 #include "soh/Enhancements/controls/ControllerHudBindings.h"
 #include "soh/Enhancements/controls/ControllerHudLayout.h"
@@ -55,7 +57,7 @@ struct Mapping{uint32_t mBitmask;Mapping(uint32_t mask):mBitmask(mask){}virtual 
 struct SDLButtonToButtonMapping:Mapping{int mPortIndex=0,mControllerButton;SDLButtonToButtonMapping(uint32_t m,int b):Mapping(m),mControllerButton(b){}void UpdatePad(uint32_t&)override;void UpdatePadForDevice(uint32_t&,SDL_GameController*);};
 struct SDLAxisDirectionToButtonMapping:Mapping{int mPortIndex=0,mControllerAxis,mAxisDirection;SDLAxisDirectionToButtonMapping(uint32_t m,int a,int d):Mapping(m),mControllerAxis(a),mAxisDirection(d){}bool AxisIsStick(){return mControllerAxis<4;}bool AxisIsTrigger(){return mControllerAxis>=4;}void UpdatePad(uint32_t&)override;void UpdatePadForDevice(uint32_t&,SDL_GameController*);};
 struct KeyboardMapping:Mapping{bool pressed=false;KeyboardMapping(uint32_t m):Mapping(m){}int GetPhysicalDeviceType()override{return Keyboard;}void UpdatePad(uint32_t& p)override{if(pressed)p|=mBitmask;}};
-struct Button{std::map<int,std::shared_ptr<Mapping>> mappings;auto& GetAllButtonMappings(){return mappings;}};
+struct Button{std::map<std::string,std::shared_ptr<Mapping>> mappings;auto& GetAllButtonMappings(){return mappings;}};
 struct Controller{std::map<uint32_t,std::shared_ptr<Button>> buttons;auto& GetAllButtons(){return buttons;}};
 struct Manager{std::unordered_map<int32_t,SDL_GameController*> pads;auto GetConnectedSDLGamepadsForPort(int){return pads;}};
 struct DeviceSettings{int GetStickAxisThresholdPercentage(){return 25;}int GetTriggerAxisThresholdPercentage(){return 25;}};
@@ -65,12 +67,19 @@ struct Window{Gui gui;Gui*GetGui(){return &gui;}};
 struct Context{Deck deck;Window window;static Context*GetRawInstance(){static Context c;return &c;}Deck*GetControlDeck(){return &deck;}Window*GetWindow(){return &window;}};
 @SDL_FUNCTIONS@
 }
+@PROFILE@
+constexpr uint32_t BTN_CUSTOM_JUMP=0x01000000;
+uint32_t sJumpItems=0;
+bool unbound=false;
+bool ManualJump_NeedsBinding(){return unbound;}
 @HUD_FUNCTIONS@
 int main(){
  auto& deck=Ship::Context::GetRawInstance()->deck;
  SDL_GameController full,partial,virtualPad;partial.full=false;virtualPad.type=SDL_CONTROLLER_TYPE_VIRTUAL;
  deck.manager.pads={{1,&full},{2,&partial},{3,&virtualPad}};
- auto add=[&](auto m){auto& b=deck.controller.buttons[m->mBitmask];if(!b)b=std::make_shared<Ship::Button>();b->mappings[b->mappings.size()]=m;return m;};
+ auto add=[&](auto m){auto& b=deck.controller.buttons[m->mBitmask];if(!b)b=std::make_shared<Ship::Button>();
+ auto d=std::dynamic_pointer_cast<Ship::SDLButtonToButtonMapping>(m);
+ b->mappings[d?"P0-B"+std::to_string(m->mBitmask)+"-SDLB"+std::to_string(d->mControllerButton):std::to_string(b->mappings.size())]=m;return m;};
  // Reproduce the TV configuration: D-down sends both C-down and D-down; X has no saved item binding.
  add(std::make_shared<Ship::SDLButtonToButtonMapping>(BTN_CDOWN,SDL_CONTROLLER_BUTTON_DPAD_DOWN));
  add(std::make_shared<Ship::SDLButtonToButtonMapping>(BTN_DDOWN,SDL_CONTROLLER_BUTTON_DPAD_DOWN));
@@ -113,10 +122,43 @@ int main(){
  deck.manager.pads[1]=&full;assert(read()==(BTN_DDOWN|BTN_CDOWN));
  deck.manager.pads.erase(4);deck.manager.pads[2]=&partial;
  reset();style=0;full.pressed[SDL_CONTROLLER_BUTTON_DPAD_DOWN]=true;assert(read()==raw());
+ Play game;gPlayState=&game;
+ vars[CVAR_REMAKE_MODE]=1;
+ vars[CVAR_REMAKE_VAULT]=0;
+ vars[RemakeMode_TouchKey(3)]=3;
+ assert(RemakeMode_VaultMode()==0 && RemakeMode_TouchChoice(3,2)==1 && RemakeMode_TouchChoice(2,2)==1);
+ assert(RemakeMode_TouchChoice(1,2)==2);
+ vars[CVAR_REMAKE_MODE]=0;
+ assert(RemakeMode_VaultMode()==1 && RemakeMode_TouchChoice(3,2)==2);
+ for(int theme:{1,2})for(int swap:{0,1}){
+  reset();style=theme;vars[kPreset]=1;vars[theme==2?kWindLabels:kLabels]=swap;
+  vars[CVAR_REMAKE_MODE]=1;
+  full.pressed[SDL_CONTROLLER_BUTTON_X]=true;
+  const auto item=swap?BTN_CLEFT:BTN_CDOWN;
+  assert(read()==BTN_CUSTOM_JUMP && JumpReplacesItem(swap?1:2) && !JumpReplacesItem(swap?2:1));
+  deck.blocked=true;assert(read()==0);deck.blocked=false;
+  vars[CVAR_SETTING("DisableChanges")]=1;assert(read()==item);vars[CVAR_SETTING("DisableChanges")]=0;
+  touch=true;assert(read()==BTN_CUSTOM_JUMP && !JumpReplacesItem(swap?1:2));touch=false;
+  game.pauseCtx.state=1;assert(read()==item && !JumpReplacesItem(swap?1:2));game.pauseCtx.state=0;
+  game.stateFlags2=1;assert(read()==item);game.stateFlags2=0;
+  vars["gEnhancements.RemakeMode.JumpButton"]=2;assert(read()==BTN_CUSTOM_JUMP);
+  full.pressed.fill(false);full.pressed[SDL_CONTROLLER_BUTTON_LEFTSHOULDER]=true;
+  assert(read()==BTN_L);
+  vars[CVAR_REMAKE_MODE]=0;assert(read()==(BTN_L|BTN_CUSTOM_JUMP));
+ }
+ reset();style=0;vars[CVAR_REMAKE_MODE]=1;
+ add(std::make_shared<Ship::SDLButtonToButtonMapping>(BTN_CRIGHT,SDL_CONTROLLER_BUTTON_X));
+ full.pressed[SDL_CONTROLLER_BUTTON_X]=true;assert(read()==BTN_CUSTOM_JUMP && JumpReplacesItem(3));
+ keyboard->pressed=true;assert(read()==(BTN_CUSTOM_JUMP|BTN_Z));keyboard->pressed=false;
+ vars[CVAR_REMAKE_JUMP]=0;assert(read()==BTN_CRIGHT);
+ reset();style=0;vars[CVAR_REMAKE_MODE]=1;unbound=true;
+ full.pressed[SDL_CONTROLLER_BUTTON_LEFTSTICK]=true;assert(read()==0x40);
+ unbound=false;assert(read()==0x40);
  reset();deck.manager.pads.erase(1);partial.pressed[SDL_CONTROLLER_BUTTON_DPAD_DOWN]=true;assert(read()==raw());
 }
 '''
 sdl='\n'.join(x for x in functions if x.startswith('void '));hudcode='\n'.join(x for x in functions if not x.startswith('void '));fixture=fixture.replace('@SDL_FUNCTIONS@',sdl).replace('@HUD_FUNCTIONS@',hudcode)
+fixture=fixture.replace('@PROFILE@',re.sub(r'^#(?:include|pragma).*$', '', (root/'soh/soh/Enhancements/RemakeMode.h').read_text(), flags=re.M))
 a.scratch.mkdir(parents=True,exist_ok=True);cpp=a.scratch/'mixed_controllers.cpp';exe=a.scratch/'mixed_controllers';cpp.write_text(fixture)
 subprocess.run(['c++','-std=c++17','-I',str(root/'soh'),str(cpp),'-o',str(exe)],check=True)
 subprocess.run([str(exe)],check=True)

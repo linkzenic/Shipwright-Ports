@@ -1,5 +1,6 @@
 #pragma once
 #include "TVSettingsRows.h"
+#include "soh/Enhancements/RemakeMode.h"
 #include "soh/Enhancements/controls/MobileGyro.h"
 #include <ship/controller/controldeck/ControlDeck.h>
 #include <ship/controller/controldevice/controller/Controller.h>
@@ -381,13 +382,16 @@ static std::vector<RowItem> buildSticksAndGyroRows() {
         r.symbol = sym;
         r.onToggle = [cvar](bool on) {
             CVarSetInteger(cvar, on ? 1 : 0);
+            ShipInit::Init(cvar);
             saveCVars();
         };
         out.push_back(std::move(r));
     };
 
     // Camera & gameplay control options (from SohInputEditorWindow, without Mouse controls)
-    addBoolCvar("native/ctrl/freelook", "CAMERA & GAMEPLAY", "Free Look Camera", CVAR_SETTING("FreeLook.Enabled"), false,
+    const bool remake = RemakeMode_Active();
+    addBoolCvar("native/ctrl/freelook", "CAMERA & GAMEPLAY", "Free Look Camera",
+                remake ? CVAR_REMAKE_CAMERA : CVAR_SETTING("FreeLook.Enabled"), remake,
                 "Enables free look camera control on the right stick. Works seamlessly with Controller HUD presets or custom right-stick camera bindings.",
                 "video");
     addBoolCvar("native/ctrl/dpad_pause", "CAMERA & GAMEPLAY", "D-Pad Support on Pause Screen", CVAR_SETTING("DPadOnPause"), false,

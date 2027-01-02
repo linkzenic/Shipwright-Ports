@@ -1,5 +1,6 @@
 #include "SohMenu.h"
 #include "MobileMenuPreference.h"
+#include "soh/Enhancements/RemakeMode.h"
 #if defined(__ANDROID__) || defined(__IOS__) || defined(__TVOS__)
 #include "MobileMenuPalette.h"
 #endif
@@ -117,7 +118,7 @@ static const std::map<int32_t, const char*> touchNaviLocationMap = {
 static std::array<std::array<int, TouchHud::BindingCount>, 4> touchBindingSnapshot;
 
 static void SetMobileIntegratedTouch() {
-    if (CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"), 0) && !CVarGetInteger(CVAR_SETTING("DisableChanges"), 0)) {
+    if (!RemakeMode_Active() && RemakeMode_ManualJump() && !CVarGetInteger(CVAR_SETTING("DisableChanges"), 0)) {
         for (int style=1; style<=3; ++style) {
             int jumpIndex = TouchHud::JumpIndex(style, CVarGetInteger(TouchHud::JumpCvar(style), 0));
             if (jumpIndex >= 0 && CVarGetInteger(TouchHud::BindingCvar(style, jumpIndex), TouchHud::DefaultAction(style,jumpIndex)) == TouchHud::Navi) {
@@ -975,7 +976,12 @@ void SohMenu::AddMenuSettings() {
             "During ocarina play, follows Right Stick Ocarina Playback."));
     AddWidget(path, "Enable Manual Jump (Experimental)", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_ENHANCEMENT("ManualJump"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
+        .PreFunc([](WidgetInfo& info) {
+            const bool remake = RemakeMode_Active();
+            info.cVar = remake ? CVAR_REMAKE_JUMP : CVAR_ENHANCEMENT("ManualJump");
+            std::static_pointer_cast<UIWidgets::CheckboxOptions>(info.options)->defaultValue = remake;
+            info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0;
+        })
         .Callback([](WidgetInfo&) { SetMobileIntegratedTouch(); })
         .Options(CheckboxOptions().Tooltip(
             "The existing Manual Jump enhancement. Enables grounded jumps and disables automatic ledge jumps. "
@@ -988,7 +994,13 @@ void SohMenu::AddMenuSettings() {
     for (int style=1; style<=3; ++style) {
         AddWidget(path,"Jump Button##TouchJump"+std::to_string(style),WIDGET_CVAR_COMBOBOX)
             .CVar(TouchHud::JumpCvar(style))
-            .PreFunc([style](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != style; })
+            .PreFunc([style](WidgetInfo& info) {
+                info.isHidden = (RemakeMode_Active() && style != 1) ||
+                                CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != style;
+                info.cVar = RemakeMode_Active() ? RemakeMode_TouchKey(style) : TouchHud::JumpCvar(style);
+                std::static_pointer_cast<UIWidgets::ComboboxOptions>(info.options)->defaultIndex =
+                    RemakeMode_Active() ? CVarGetInteger(TouchHud::JumpCvar(style), 0) : 0;
+            })
             .RaceDisable(false)
             .Callback([](WidgetInfo&) {
                 SetMobileIntegratedTouch();
@@ -1002,7 +1014,12 @@ void SohMenu::AddMenuSettings() {
     static const std::map<int32_t,const char*> touchVaultModes = {{0,"Automatic"},{1,"Manual"}};
     AddWidget(path,"Vaulting Mode",WIDGET_CVAR_COMBOBOX)
         .CVar(CVAR_ENHANCEMENT("ManualJumpVaultMode"))
-        .PreFunc([](WidgetInfo& info) { info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0; })
+        .PreFunc([](WidgetInfo& info) {
+            info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) == 0;
+            info.cVar = RemakeMode_Active() ? CVAR_REMAKE_VAULT : CVAR_ENHANCEMENT("ManualJumpVaultMode");
+            std::static_pointer_cast<UIWidgets::ComboboxOptions>(info.options)->defaultIndex =
+                RemakeMode_Active() ? CVarGetInteger(CVAR_ENHANCEMENT("ManualJumpVaultMode"), 1) : 1;
+        })
         .Options(ComboboxOptions().DefaultIndex(1).ComboMap(touchVaultModes).Tooltip(
             "The shared Manual Jump gameplay option: Automatic keeps native vaults and short step-ups. "
             "Manual requires Jump while moving into these obstacles, with a 180 ms buffer. "
@@ -1042,9 +1059,9 @@ void SohMenu::AddMenuSettings() {
                 info.isHidden = CVarGetInteger(CVAR_SETTING("TouchControls.Style"), TouchHud::DefaultStyle) != style ||
                     (i == 14 && style != 2) ||
                     (i == 15 && style == 1 && !CVarGetInteger(CVAR_CHEAT("MoonJumpOnL"),0));
-                bool jumpOverride = CVarGetInteger(CVAR_ENHANCEMENT("ManualJump"),0) &&
+                bool jumpOverride = RemakeMode_ManualJump() &&
                     !CVarGetInteger(CVAR_SETTING("DisableChanges"),0) &&
-                    TouchHud::JumpIndex(style,CVarGetInteger(TouchHud::JumpCvar(style),0)) == i;
+                    TouchHud::JumpIndex(style, RemakeMode_TouchChoice(style, CVarGetInteger(TouchHud::JumpCvar(style), 0))) == i;
                 info.options->disabled = jumpOverride;
                 if (jumpOverride) info.options->disabledTooltip = "Manual Jump currently overrides this touch button. Choose Off in Jump Button to restore this assignment.";
             })

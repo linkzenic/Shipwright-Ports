@@ -32,6 +32,8 @@ int inventory=ITEM_OCARINA_FAIRY;
 struct { struct { uint8_t buttonItems[8]; } equips; } gSaveContext{};
 struct Play { struct { struct { int ocarina=0; } restrictions; } interfaceCtx; } play;
 Play* gPlayState=&play;
+bool JumpReplacesItem(int) { return false; }
+uint8_t QuickSelect_Item(int, uint8_t original) { return original; }
 extern "C" int ControllerHud_OcarinaSlot();
 @FUNCTIONS@
 int main() {

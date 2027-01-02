@@ -1,6 +1,7 @@
 #include <libultraship/bridge/consolevariablebridge.h>
 
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
+#include "soh/Enhancements/RemakeMode.h"
 #include "soh/Enhancements/controls/Mouse.h"
 #include "soh/ShipInit.hpp"
 
@@ -12,7 +13,7 @@ extern "C" {
 }
 
 void RegisterFreeLookFixes() {
-    bool freeLook = CVarGetInteger(CVAR_SETTING("FreeLook.Enabled"), 0);
+    bool freeLook = RemakeMode_FreeLook();
 
     COND_VB_SHOULD(VB_RELEASE_DOORC_CAMERA, freeLook, {
         Camera* camera = va_arg(args, Camera*);
@@ -37,4 +38,5 @@ void RegisterFreeLookFixes() {
     });
 }
 
-static RegisterShipInitFunc initFunc(RegisterFreeLookFixes, { CVAR_SETTING("FreeLook.Enabled") });
+static RegisterShipInitFunc initFunc(RegisterFreeLookFixes, { CVAR_SETTING("FreeLook.Enabled"), CVAR_REMAKE_MODE,
+                                                           CVAR_REMAKE_CAMERA, CVAR_SETTING("DisableChanges") });

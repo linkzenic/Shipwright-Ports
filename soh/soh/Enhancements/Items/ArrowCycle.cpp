@@ -2,6 +2,7 @@
 
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/ShipInit.hpp"
+#include "soh/Enhancements/controls/QuickSelect.h"
 
 extern "C" {
 #include "z64.h"
@@ -92,6 +93,7 @@ static ArrowType GetArrowTypeForArrow(s16 itemAction) {
 
 static bool CanCycleArrows() {
     Player* player = GET_PLAYER(gPlayState);
+    if (QuickSelect_Item(player->heldItemButton, ITEM_NONE) != ITEM_NONE) return false;
 
     return (LINK_IS_ADULT || CVarGetInteger(CVAR_CHEAT("TimelessEquipment"), 0)) && !gSaveContext.minigameState &&
            gPlayState->sceneNum != SCENE_SHOOTING_GALLERY && !(player->stateFlags1 & PLAYER_STATE1_ON_HORSE) &&

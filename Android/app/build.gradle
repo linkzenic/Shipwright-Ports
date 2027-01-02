@@ -23,7 +23,7 @@ android {
         }
         minSdkVersion 24
         targetSdkVersion 33
-        versionCode 31
+        versionCode 32
         versionName androidAppVersionName
     }
     signingConfigs {
