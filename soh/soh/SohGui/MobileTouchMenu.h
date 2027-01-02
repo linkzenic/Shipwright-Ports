@@ -308,6 +308,31 @@ class MobileTouchMenu : private MobileMenuPages {
             if (page.title == "World & Glitches") groups = {"Misc", "Glitch Aids", "Despawn Timers", "Speed Modifier"};
             if (page.title == "Time & States") groups = {"Time of Day", "Instant Age Change", "Save States", "Beta Quest"};
             SohTV::appendSidebarWidgets(rows, &menu, page.header, page.section, page.title, groups);
+            if (page.header == "Settings" && page.section == "Graphics") {
+                const bool advanced = CVarGetInteger(CVAR_PREFIX_ADVANCED_RESOLUTION ".Enabled", 0);
+                // These Classic labels already appear beside the controls in the detail pane.
+                std::erase_if(rows, [advanced](const Row& r) {
+                    if (r.title.starts_with("Viewport dimensions:") || r.title.starts_with("Internal resolution:") ||
+                        r.title == "Force aspect ratio" || r.title == "(Select \"Off\" to disable.)") return true;
+                    if (r.title == "AspectRatioCustom") return !advanced || !SohGui::ShowCustomAspectRatioFields();
+                    return !advanced && (r.title == "Aspect Ratio" || r.title == "MoreResolutionSettings");
+                });
+                for (auto& r : rows) {
+                    if (r.disabled && r.title == "Internal Resolution" && advanced &&
+                        CVarGetInteger(CVAR_PREFIX_ADVANCED_RESOLUTION ".VerticalResolutionToggle", 0)) {
+                        r.disabledReason = "To use the slider, turn off fixed vertical resolution in Resolution & Scaling.";
+                    } else if (r.title == "Enable advanced settings.") {
+                        r.title = "Advanced Resolution";
+                        r.tooltip = "Show aspect ratio, fixed resolution and integer scaling controls.";
+                    } else if (r.title == "AspectRatioCustom") {
+                        r.title = "Custom Aspect Ratio";
+                    } else if (r.title == "MoreResolutionSettings") {
+                        r.title = "Resolution & Scaling";
+                    } else if (r.title == "Aspect Ratio") {
+                        r.tooltip = "Choose Off to use the display's aspect ratio, or Custom to set your own.";
+                    }
+                }
+            }
             if (page.header == "Settings" && page.section == "Notifications") {
                 SohTV::appendSidebarWidgets(rows, &menu, "Enhancements", "Timers", "Timers");
             }

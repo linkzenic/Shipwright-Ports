@@ -2,7 +2,7 @@ name: Android, iOS and tvOS Release Builds
 
 on:
   push:
-    branches: [ports-9.3.3-release.6]
+    branches: [ports-9.3.3-release.7]
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ jobs:
     secrets: inherit
 
   apple-support:
-    if: github.repository == 'linkzenic/Shipwright-Ports'
+    if: github.repository == 'linkzenic/Shipwright-Ports' && github.ref != 'refs/heads/ports-9.3.3-release.7'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -114,8 +114,8 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [android, apple]
-    if: github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' && github.ref == 'refs/heads/ports-9.3.3-release.6'
+    needs: android
+    if: github.repository == 'linkzenic/Shipwright-Ports' && github.actor == 'linkzenic' && github.ref == 'refs/heads/ports-9.3.3-release.7'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -123,7 +123,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: linkzenic/Shipwright-Ports
-      RELEASE_TAG: v9.3.3-ports.6
+      RELEASE_TAG: v9.3.3-ports.7
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -131,6 +131,13 @@ jobs:
           pattern: SOH-9.3.3-*
           path: release-assets
           merge-multiple: true
+      - name: Carry forward the published Apple builds unchanged
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          gh release download v9.3.3-ports.6 -p 'Ship-of-Harkinian-9.3.3-ports.6-*-unsigned.ipa'
+          echo 'e979b405bcceacc193aa6b17b8e3a411ebf685fb6c4ad38202d80801fa3d50d6  Ship-of-Harkinian-9.3.3-ports.6-iOS-unsigned.ipa' | sha256sum -c -
+          echo '7f1195ef6b12dcfeeded2a672cc1a26904d5fe74b724499ce2a162093501d174  Ship-of-Harkinian-9.3.3-ports.6-tvOS-unsigned.ipa' | sha256sum -c -
       - name: Validate the three release assets
         run: |
           python3 - <<'PY'
@@ -147,7 +154,7 @@ jobs:
                       if asset.suffix == '.o2r':
                           assert asset.name == 'soh.o2r'
           for platform, bundle in [('iOS', 'com.shipofharkinian.ios'), ('tvOS', 'com.shipofharkinian.tvos')]:
-              path = pathlib.Path(f'release-assets/Ship-of-Harkinian-9.3.3-{platform}-unsigned.ipa')
+              path = pathlib.Path(f'release-assets/Ship-of-Harkinian-9.3.3-ports.6-{platform}-unsigned.ipa')
               with zipfile.ZipFile(path) as z:
                   names = z.namelist()
                   assert not any('embedded.mobileprovision' in n or '_CodeSignature/' in n for n in names)
@@ -162,14 +169,14 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
           test "$GITHUB_ACTOR" = linkzenic
-          test "$RELEASE_TAG" = v9.3.3-ports.6
+          test "$RELEASE_TAG" = v9.3.3-ports.7
           test "$RELEASE_TAG" = "v$(cat ports-version.txt)"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite it.'
             exit 1
           fi
-          python3 scripts/name-release-assets.py release-assets "$RELEASE_TAG"
-          gh release create "$RELEASE_TAG" release-assets/*.apk release-assets/*.ipa --target "$GITHUB_SHA" --title 'Ship of Harkinian — 9.3.3-ports.6' --notes-file docs/releases/9.3.3-ports.6.md --draft
+          mv release-assets/*.apk release-assets/Ship-of-Harkinian-9.3.3-ports.7-Android.apk
+          gh release create "$RELEASE_TAG" release-assets/*.apk release-assets/*.ipa --target "$GITHUB_SHA" --title 'Ship of Harkinian — 9.3.3-ports.7' --notes-file docs/releases/9.3.3-ports.7.md --draft
           gh release view "$RELEASE_TAG" --json isDraft,targetCommitish,assets | jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and (.assets | length == 3 and all(.[]; .state == "uploaded" and .size > 0))'
           test "$GITHUB_REPOSITORY" = linkzenic/Shipwright-Ports
           test "$GITHUB_ACTOR" = linkzenic

@@ -81,6 +81,12 @@ static int32_t verticalPixelCount;
 // Additional settings
 static bool showHorizontalResField;
 static int32_t horizontalPixelCount;
+
+static int32_t HorizontalPixelsForAspect() {
+    // The Off preset uses 0:0, so no forced width exists.
+    return aspectRatioY > 0 ? static_cast<s32>((verticalPixelCount / aspectRatioY) * aspectRatioX) : 0;
+}
+
 // Disabling flags
 static bool disabled_everything;
 static bool disabled_pixelCount;
@@ -106,17 +112,15 @@ void ResolutionCustomWidget(WidgetInfo& info) {
         UIWidgets::CheckboxOptions({ { .disabled = disabled_everything } })
             .Tooltip("Override the resolution scale slider and use the settings below, irrespective of window size.")
             .Color(THEME_COLOR));
-    // if (disabled_pixelCount || disabled_everything) { // Hide pixel count controls.
-    //     UIWidgets::DisableComponent(ImGui::GetStyle().Alpha * 0.5f);
-    // }
+    ImGui::BeginDisabled(disabled_pixelCount);
     UIWidgets::PushStyleCombobox(THEME_COLOR);
-    if (ImGui::Combo("Pixel Count Presets", &item_pixelCount, pixelCountPresetLabels,
+    if (ImGui::Combo("Preset", &item_pixelCount, pixelCountPresetLabels,
                      IM_ARRAYSIZE(pixelCountPresetLabels)) &&
         item_pixelCount != default_pixelCount) { // don't change anything if "Custom" is selected.
         verticalPixelCount = pixelCountPresets[item_pixelCount];
 
         if (showHorizontalResField) {
-            horizontalPixelCount = static_cast<s32>((verticalPixelCount / aspectRatioY) * aspectRatioX);
+            horizontalPixelCount = HorizontalPixelsForAspect();
         }
 
         CVarSetInteger(CVAR_PREFIX_ADVANCED_RESOLUTION ".VerticalPixelCount", verticalPixelCount);
@@ -130,7 +134,7 @@ void ResolutionCustomWidget(WidgetInfo& info) {
         if ((aspectRatioX > 0.0f) && (aspectRatioY > 0.0f)) {
             // So basically we're "faking" this one by setting aspectRatioX instead.
             UIWidgets::PushStyleInput(THEME_COLOR);
-            if (ImGui::InputInt("Horiz. Pixel Count", &horizontalPixelCount, 8, 320)) {
+            if (ImGui::InputInt("Width (px)", &horizontalPixelCount, 8, 320)) {
                 item_aspectRatio = default_aspectRatio;
                 if (horizontalPixelCount < SCREEN_WIDTH) {
                     horizontalPixelCount = SCREEN_WIDTH;
@@ -152,13 +156,13 @@ void ResolutionCustomWidget(WidgetInfo& info) {
                 aspectRatioY = aspectRatioPresetsY[2];
                 update[UPDATE_aspectRatioX] = true;
                 update[UPDATE_aspectRatioY] = true;
-                horizontalPixelCount = static_cast<s32>((verticalPixelCount / aspectRatioY) * aspectRatioX);
+                horizontalPixelCount = HorizontalPixelsForAspect();
             }
         }
     }
     // Vertical Resolution part 2
     UIWidgets::PushStyleInput(THEME_COLOR);
-    if (ImGui::InputInt("Vertical Pixel Count", &verticalPixelCount, 8, 240)) {
+    if (ImGui::InputInt("Height (px)", &verticalPixelCount, 8, 240)) {
         item_pixelCount = default_pixelCount;
         update[UPDATE_verticalPixelCount] = true;
 
@@ -174,6 +178,7 @@ void ResolutionCustomWidget(WidgetInfo& info) {
     }
     ImGui::EndDisabled();
     UIWidgets::PopStyleInput();
+    ImGui::EndDisabled();
 
     // Integer scaling settings group (Pixel Perfect Mode)
     static const ImGuiTreeNodeFlags IntegerScalingResolvedImGuiFlag =
@@ -267,12 +272,12 @@ void ResolutionCustomWidget(WidgetInfo& info) {
             if (!showHorizontalResField && (aspectRatioX > 0.0f)) { // when turning this setting off
                 // Refresh relevant values
                 aspectRatioX = aspectRatioY * horizontalPixelCount / verticalPixelCount;
-                horizontalPixelCount = static_cast<s32>((verticalPixelCount / aspectRatioY) * aspectRatioX);
+                horizontalPixelCount = HorizontalPixelsForAspect();
             } else { // when turning this setting on
                 item_aspectRatio = default_aspectRatio;
                 if (aspectRatioX > 0.0f) {
                     // Refresh relevant values in the opposite order
-                    horizontalPixelCount = static_cast<s32>((verticalPixelCount / aspectRatioY) * aspectRatioX);
+                    horizontalPixelCount = HorizontalPixelsForAspect();
                     aspectRatioX = aspectRatioY * horizontalPixelCount / verticalPixelCount;
                 }
             }
@@ -393,6 +398,10 @@ std::string CurrentInternalResolution() {
     return {};
 }
 
+bool ShowCustomAspectRatioFields() {
+    return item_aspectRatio == default_aspectRatio && !showHorizontalResField;
+}
+
 void DrawResolutionDimensions() {
     if (auto renderer = mInterpreter.lock()) {
         ImGui::TextWrapped("%s", ViewportDimensionsText(*renderer).c_str());
@@ -473,7 +482,7 @@ void RegisterResolutionWidgets() {
                 aspectRatioY = aspectRatioPresetsY[item_aspectRatio];
 
                 if (showHorizontalResField) {
-                    horizontalPixelCount = static_cast<s32>((verticalPixelCount / aspectRatioY) * aspectRatioX);
+                    horizontalPixelCount = HorizontalPixelsForAspect();
                 }
 
                 CVarSetFloat(CVAR_PREFIX_ADVANCED_RESOLUTION ".AspectRatioX", aspectRatioX);
@@ -487,7 +496,7 @@ void RegisterResolutionWidgets() {
         .RaceDisable(false)
         .CustomFunction([](WidgetInfo& info) {
             // Hide aspect ratio input fields if using one of the presets.
-            if (item_aspectRatio == default_aspectRatio && !showHorizontalResField) {
+            if (ShowCustomAspectRatioFields()) {
                 // Declare input interaction bools outside of IF statement to prevent Y field from disappearing.
                 const bool input_X =
                     UIWidgets::SliderFloat("X", &aspectRatioX,
@@ -571,7 +580,10 @@ void UpdateResolutionVars() {
     // This is mostly just for UX purposes, as Fit Automatically logic is part of LUS.
     auto gfx_current_game_window_viewport = GetInterpreter().get()->mGameWindowViewport;
     auto gfx_current_dimensions = GetInterpreter().get()->mCurDimensions;
-    if (((float)gfx_current_game_window_viewport.width / gfx_current_game_window_viewport.height) >
+    if (!gfx_current_game_window_viewport.height || !gfx_current_dimensions.height || !gfx_current_dimensions.width) {
+        // A surface transition can leave the renderer without a usable size for a frame.
+        integerScale_maximumBounds = 1;
+    } else if (((float)gfx_current_game_window_viewport.width / gfx_current_game_window_viewport.height) >
         ((float)gfx_current_dimensions.width / gfx_current_dimensions.height)) {
         // Scale to window height
         integerScale_maximumBounds = gfx_current_game_window_viewport.height / gfx_current_dimensions.height;
@@ -595,7 +607,7 @@ void UpdateResolutionVars() {
     verticalPixelCount =
         CVarGetInteger(CVAR_PREFIX_ADVANCED_RESOLUTION ".VerticalPixelCount", pixelCountPresets[item_pixelCount]);
     // Additional settings
-    horizontalPixelCount = static_cast<s32>((verticalPixelCount / aspectRatioY) * aspectRatioX);
+    horizontalPixelCount = HorizontalPixelsForAspect();
     // Disabling flags
     disabled_everything = !CVarGetInteger(CVAR_PREFIX_ADVANCED_RESOLUTION ".Enabled", 0);
     disabled_pixelCount = !CVarGetInteger(CVAR_PREFIX_ADVANCED_RESOLUTION ".VerticalResolutionToggle", 0);
